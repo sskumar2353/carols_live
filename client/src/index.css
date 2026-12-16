@@ -1,0 +1,316 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #fbf7f0;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f4ece0;
+  --pine-900: #0a2b1b;
+  --pine-800: #11442b;
+  --pine-700: #1a5c3b;
+  --pine-100: #e3f0e9;
+  --crimson-600: #b91c1c;
+  --crimson-500: #c4242b;
+  --crimson-100: #fce8e8;
+  --gold-500: #c8962e;
+  --gold-400: #e0b34c;
+  --gold-100: #fcf3db;
+  --ink-900: #17211c;
+  --ink-600: #4c5b53;
+  --ink-400: #7f9086;
+  --border-soft: #e6dccb;
+}
+
+body {
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(circle at 12% 4%, rgba(185, 28, 28, 0.06), transparent 34%),
+    radial-gradient(circle at 88% 8%, rgba(17, 68, 43, 0.08), transparent 38%),
+    radial-gradient(circle at 50% 96%, rgba(200, 150, 46, 0.08), transparent 42%);
+  color: var(--ink-900);
+}
+
+.font-display {
+  font-family: 'Fraunces', Georgia, serif;
+}
+
+.font-mono-tech {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* Festive Christmas Cards & Elevation */
+.card-warm {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+  border-radius: 22px;
+  box-shadow: 0 10px 30px rgba(17, 68, 43, 0.06);
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s ease,
+    border-color 0.24s ease;
+}
+
+.card-warm:hover {
+  border-color: rgba(200, 150, 46, 0.45);
+  box-shadow: 0 14px 36px rgba(17, 68, 43, 0.09);
+}
+
+/* Festive Pine + Holly Gold Hero Gradient */
+.hero-pine {
+  background:
+    radial-gradient(circle at 92% 10%, rgba(224, 179, 76, 0.26), transparent 44%),
+    radial-gradient(circle at 8% 88%, rgba(196, 36, 43, 0.24), transparent 48%),
+    linear-gradient(145deg, #0b2f1e 0%, #12452c 54%, #092518 100%);
+}
+
+/* Christmas Banner Gold Double-Frame */
+.xmas-banner-frame {
+  background:
+    radial-gradient(circle at 50% 0%, rgba(224, 179, 76, 0.16), transparent 65%),
+    linear-gradient(180deg, #ffffff 0%, #fcf8ef 100%);
+  border: 2px solid #d4a438;
+  box-shadow:
+    0 18px 46px rgba(17, 68, 43, 0.11),
+    inset 0 0 0 4px rgba(17, 68, 43, 0.06);
+}
+
+/* Element Selection & Interactive Animations */
+@keyframes selectSpringPop {
+  0% { transform: scale(0.95); }
+  55% { transform: scale(1.035); }
+  100% { transform: scale(1); }
+}
+
+.xmas-nav-item {
+  position: relative;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.xmas-nav-item:hover {
+  transform: translateX(3px);
+}
+
+.xmas-nav-item:active,
+.xmas-btn-pop:active {
+  transform: scale(0.96);
+}
+
+.xmas-nav-item[data-active='true'] {
+  animation: selectSpringPop 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 8px 20px rgba(17, 68, 43, 0.22);
+}
+
+.xmas-nav-item[data-active='true']::after {
+  content: '';
+  position: absolute;
+  right: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #e0b34c;
+  box-shadow: 0 0 8px rgba(224, 179, 76, 0.85);
+}
+
+.xmas-mobile-tab {
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.xmas-mobile-tab[data-active='true'] {
+  animation: selectSpringPop 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: inset 0 0 0 1px rgba(200, 150, 46, 0.38);
+}
+
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.xmas-page-enter {
+  animation: pageEnter 0.36s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Twinkling Fairy Lights & Stars */
+@keyframes bulbTwinkle {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.9);
+    filter: brightness(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+    filter: brightness(1.3);
+  }
+}
+
+.xmas-bulb {
+  animation: bulbTwinkle 1.8s ease-in-out infinite;
+}
+
+@keyframes starTwinkle {
+  0%, 100% { opacity: 0.25; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.35); }
+}
+
+.xmas-star {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: #fde68a;
+  box-shadow: 0 0 8px #fde68a;
+  animation: starTwinkle 2.2s ease-in-out infinite;
+}
+
+/* Santa Sleigh & Mascot Animations */
+@keyframes santaGlide {
+  0% {
+    transform: translateX(-280px) translateY(3px);
+  }
+  25% {
+    transform: translateX(22vw) translateY(-5px);
+  }
+  50% {
+    transform: translateX(48vw) translateY(2px);
+  }
+  75% {
+    transform: translateX(75vw) translateY(-4px);
+  }
+  100% {
+    transform: translateX(calc(100% + 320px)) translateY(3px);
+  }
+}
+
+.santa-fly-track {
+  position: relative;
+  height: 46px;
+  width: 100%;
+  margin-bottom: 4px;
+  overflow: hidden;
+}
+
+.santa-fly-track svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation: santaGlide 14s linear infinite;
+}
+
+@keyframes santaBob {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-3px) rotate(2deg); }
+}
+
+.santa-bob {
+  animation: santaBob 2.4s ease-in-out infinite;
+}
+
+@keyframes santaWave {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-18deg); }
+  50% { transform: rotate(10deg); }
+  75% { transform: rotate(-15deg); }
+}
+
+.santa-wave {
+  animation: santaWave 1.6s ease-in-out infinite;
+}
+
+/* Live Pulse & Map Beacon */
+@keyframes livePulse {
+  0% { box-shadow: 0 0 0 0 rgba(196, 36, 43, 0.72); }
+  70% { box-shadow: 0 0 0 10px rgba(196, 36, 43, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(196, 36, 43, 0); }
+}
+
+.live-pulse-dot {
+  animation: livePulse 1.8s infinite;
+}
+
+@keyframes pinRing {
+  0% { transform: scale(0.4); opacity: 0.9; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+
+.leaflet-beacon-wrap {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+}
+
+.leaflet-beacon-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 2.5px solid #c4242b;
+  animation: pinRing 2s ease-out infinite;
+}
+
+.leaflet-beacon-core {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #c4242b;
+  border: 3px solid #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.leaflet-upcoming-pin {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: #c8962e;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+.leaflet-completed-pin {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #11442b;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  border: 2px solid #ffffff;
+  opacity: 0.85;
+}
+
+.leaflet-user-pin {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #2563eb;
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.25);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

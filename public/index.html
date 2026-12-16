@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Home Carols Live Tracker</title>
+  <meta name="description" content="Find where the church home carols are happening right now and navigate directly to the house." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-status="standby">
+  <!-- Living 60fps Motion Graphics Backdrop -->
+  <canvas id="motionCanvas" class="motion-canvas" aria-hidden="true"></canvas>
+  <div class="aurora-layer" aria-hidden="true">
+    <div class="aurora-orb orb-1"></div>
+    <div class="aurora-orb orb-2"></div>
+    <div class="aurora-orb orb-3"></div>
+  </div>
+  <div class="grid-overlay" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <div class="brand-ring"></div>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2l2.1 4.4L19 7.1l-3.5 3.4.8 4.8L12 13l-4.3 2.3.8-4.8L5 7.1l4.9-.7L12 2z" />
+            <path d="M3 20.5l9-6 9 6" />
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <p id="churchName" class="brand-kicker">Church Home Carols</p>
+          <h1 id="groupName" class="brand-title">Live Carol Tracker</h1>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="connectionPill" class="conn-pill conn-live" title="Real-time updates active">
+          <span class="conn-dot"></span>
+          <span id="connectionText">Live Stream</span>
+        </span>
+        <button id="openCoordinatorBtn" class="btn btn-glass btn-sm" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+          </svg>
+          <span>Coordinator</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Hero Live Beacon Card -->
+    <section id="heroCard" class="hero-card reveal-up" aria-labelledby="currentHouseName">
+      <div class="hero-border-glow" aria-hidden="true"></div>
+      <div class="hero-spotlight" aria-hidden="true"></div>
+
+      <div class="hero-inner">
+        <div class="hero-top">
+          <div class="status-cluster">
+            <span id="statusBadge" class="status-badge status-standby">
+              <span class="status-radar" aria-hidden="true">
+                <span class="status-dot"></span>
+                <span class="status-wave"></span>
+              </span>
+              <span id="statusLabel">Starting Soon</span>
+            </span>
+
+            <!-- Animated Audio/Carol Equalizer (active while singing) -->
+            <div id="carolEqualizer" class="carol-eq hidden" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+          </div>
+
+          <div class="freshness-chip">
+            <svg class="freshness-ring" viewBox="0 0 24 24" aria-hidden="true">
+              <circle class="ring-track" cx="12" cy="12" r="9" />
+              <circle id="freshnessArc" class="ring-progress" cx="12" cy="12" r="9" />
+            </svg>
+            <span id="updatedAgo" class="updated-meta">Updated just now</span>
+          </div>
+        </div>
+
+        <div class="hero-body">
+          <div class="eyebrow-row">
+            <span class="eyebrow-line"></span>
+            <p class="hero-eyebrow">Active Carol Beacon</p>
+          </div>
+
+          <h2 id="currentHouseName" class="hero-house">Starting Soon</h2>
+          <p id="currentAddress" class="hero-address hidden"></p>
+
+          <div id="noteBox" class="note-callout hidden">
+            <div class="note-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+            </div>
+            <p id="currentNote"></p>
+          </div>
+
+          <p id="updatedByLine" class="updated-by hidden"></p>
+        </div>
+
+        <!-- Telemetry Strip -->
+        <div class="telemetry-strip">
+          <div class="tele-item">
+            <span class="tele-label">Homes Visited</span>
+            <strong id="visitedStat" class="tele-value">0</strong>
+          </div>
+          <div class="tele-divider" aria-hidden="true"></div>
+          <div class="tele-item">
+            <span class="tele-label">GPS Signal</span>
+            <strong id="gpsStat" class="tele-value tele-mono">Standby</strong>
+          </div>
+          <div class="tele-divider" aria-hidden="true"></div>
+          <div class="tele-item tele-item-wide">
+            <span class="tele-label">Up Next</span>
+            <strong id="upNextStat" class="tele-value">Open Route</strong>
+          </div>
+        </div>
+
+        <div class="nav-actions">
+          <a
+            id="googleMapsBtn"
+            class="btn btn-primary btn-lg btn-shine disabled"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span class="btn-shine-sweep" aria-hidden="true"></span>
+            <svg class="nav-arrow-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="3 11 22 2 13 21 11 13 3 11" />
+            </svg>
+            <span>Navigate in Google Maps</span>
+          </a>
+
+          <div class="secondary-actions">
+            <a
+              id="appleMapsBtn"
+              class="btn btn-glass disabled"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                <circle cx="12" cy="10" r="3" />
+              </svg>
+              <span>Apple Maps</span>
+            </a>
+
+            <button id="copyLocationBtn" class="btn btn-glass" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+              <span id="copyBtnText">Copy Details</span>
+            </button>
+
+            <button id="refreshBtn" class="btn btn-glass" type="button" title="Refresh now">
+              <svg id="refreshIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+              <span>Sync</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Grid: Interactive Night-Mode Map + Kinetic Route Timeline -->
+    <section class="details-grid">
+      <div class="panel map-panel reveal-up" style="--delay: 80ms;">
+        <div class="panel-header">
+          <div>
+            <h3>Live Map Pin</h3>
+            <p id="coordsLabel" class="panel-sub tele-mono">Waiting for GPS pin</p>
+          </div>
+          <span id="gpsIndicator" class="tag tag-live hidden">
+            <span class="tag-dot"></span>
+            GPS Active
+          </span>
+        </div>
+
+        <div class="map-frame">
+          <div id="liveMap" class="leaflet-container-box hidden"></div>
+          <div class="map-vignette" aria-hidden="true"></div>
+          <div id="mapFallback" class="map-empty">
+            <div class="radar-loader" aria-hidden="true">
+              <span class="radar-sweep"></span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                <circle cx="12" cy="10" r="3" />
+              </svg>
+            </div>
+            <p id="mapFallbackTitle" class="map-empty-title">Awaiting live pin</p>
+            <p id="mapFallbackDesc" class="map-empty-desc">
+              Once the coordinator locks GPS or pastes a Maps link, the animated beacon appears here automatically.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel timeline-panel reveal-up" style="--delay: 140ms;">
+        <div class="panel-header">
+          <div>
+            <h3 id="timelineTitle">Tonight's Carol Route</h3>
+            <p id="timelineSub" class="panel-sub">Live stop sequence</p>
+          </div>
+          <span id="stopCounter" class="tag">0 stops</span>
+        </div>
+
+        <div id="routeList" class="timeline-list">
+          <p class="empty-copy">No planned route added yet. Live updates from the coordinator will appear here as carols visit each home.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>Keep this tab open — live SSE stream syncs every house change automatically.</p>
+    </div>
+  </footer>
+
+  <!-- Coordinator Slide-Over Sheet -->
+  <div id="coordinatorOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <p class="modal-kicker">Coordinator Command</p>
+          <h2 id="drawerTitle" class="modal-title">Broadcast Carol Location</h2>
+        </div>
+        <button id="closeCoordinatorBtn" class="icon-btn" type="button" aria-label="Close coordinator panel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- PIN Gate -->
+      <div id="pinGate" class="pin-gate">
+        <p class="pin-desc">
+          Enter the coordinator PIN to update the live carol house location or manage tonight's homes.
+        </p>
+        <form id="pinForm" class="pin-form">
+          <label for="pinInput" class="sr-only">Coordinator PIN</label>
+          <input
+            id="pinInput"
+            type="password"
+            inputmode="numeric"
+            autocomplete="off"
+            placeholder="Enter PIN (default: 1234)"
+            required
+          />
+          <button id="pinSubmitBtn" class="btn btn-primary" type="submit">Unlock</button>
+        </form>
+        <p id="pinError" class="form-error hidden"></p>
+      </div>
+
+      <!-- Unlocked Coordinator Workspace -->
+      <div id="coordinatorBody" class="coordinator-body hidden">
+        <div class="tab-bar" role="tablist">
+          <div id="tabSlider" class="tab-slider" aria-hidden="true"></div>
+          <button class="tab-btn active" type="button" data-tab="updateTab" data-index="0" role="tab" aria-selected="true">Live Update</button>
+          <button class="tab-btn" type="button" data-tab="routeTab" data-index="1" role="tab" aria-selected="false">Planned Homes</button>
+          <button class="tab-btn" type="button" data-tab="settingsTab" data-index="2" role="tab" aria-selected="false">Settings</button>
+        </div>
+
+        <!-- Tab 1: Live Update -->
+        <div id="updateTab" class="tab-panel active">
+          <div id="nextStopBanner" class="next-stop-banner hidden">
+            <div>
+              <p class="next-stop-kicker">Up Next in Planned Route</p>
+              <p id="nextStopName" class="next-stop-name"></p>
+            </div>
+            <button id="jumpNextStopBtn" class="btn btn-primary btn-sm" type="button">Move Here &rarr;</button>
+          </div>
+
+          <form id="locationForm" class="stack-form">
+            <div class="field">
+              <span class="field-label">Current Status</span>
+              <div class="status-chips" id="statusChips">
+                <button type="button" class="chip active" data-status="singing">Caroling Here</button>
+                <button type="button" class="chip" data-status="moving">On the Way</button>
+                <button type="button" class="chip" data-status="break">Short Break</button>
+                <button type="button" class="chip" data-status="finished">Finished</button>
+              </div>
+            </div>
+
+            <div class="gps-box">
+              <button id="grabGpsBtn" class="btn btn-glass btn-full" type="button">
+                <svg id="gpsBtnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M12 2v4m0 12v4M2 12h4m12 0h4" />
+                </svg>
+                <span id="grabGpsText">Use My Current GPS Location</span>
+              </button>
+              <p id="gpsStatusText" class="gps-hint">Automatically locks your exact coordinates from the phone.</p>
+            </div>
+
+            <div class="field">
+              <label for="houseNameInput" class="field-label">Family / Home Name *</label>
+              <input id="houseNameInput" type="text" placeholder="e.g. The Thomas Family" maxlength="120" required />
+            </div>
+
+            <div class="field">
+              <label for="addressInput" class="field-label">Address or Landmark</label>
+              <input id="addressInput" type="text" placeholder="e.g. 14 Rose Street, near Bethel Chapel" maxlength="280" />
+            </div>
+
+            <div class="field">
+              <label for="mapsUrlInput" class="field-label">Google Maps Link (optional)</label>
+              <input id="mapsUrlInput" type="url" placeholder="Paste Google Maps share link if you have one" />
+            </div>
+
+            <div class="coords-row">
+              <div class="field">
+                <label for="latInput" class="field-label">Latitude</label>
+                <input id="latInput" type="number" step="any" placeholder="Auto or paste" />
+              </div>
+              <div class="field">
+                <label for="lngInput" class="field-label">Longitude</label>
+                <input id="lngInput" type="number" step="any" placeholder="Auto or paste" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="noteInput" class="field-label">Quick Note for Joiners</label>
+              <input id="noteInput" type="text" placeholder="e.g. Singing in the front yard, join anytime!" maxlength="300" />
+              <div class="quick-notes">
+                <button type="button" class="mini-chip" data-note="We just started singing here — come join!">Just started</button>
+                <button type="button" class="mini-chip" data-note="Walking to this home right now, meet us there!">Walking there</button>
+                <button type="button" class="mini-chip" data-note="Wrapping up here in ~10 mins.">Wrapping up soon</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="updatedByInput" class="field-label">Your Name (optional)</label>
+              <input id="updatedByInput" type="text" placeholder="e.g. Sam" maxlength="60" />
+            </div>
+
+            <p id="locationFormMsg" class="form-feedback hidden"></p>
+
+            <button id="publishLocationBtn" class="btn btn-primary btn-lg btn-shine btn-full" type="submit">
+              <span class="btn-shine-sweep" aria-hidden="true"></span>
+              <span>Publish Live Location</span>
+            </button>
+          </form>
+        </div>
+
+        <!-- Tab 2: Planned Homes -->
+        <div id="routeTab" class="tab-panel">
+          <p class="tab-intro">
+            Pre-add church member homes for tonight so you can switch locations with a single tap while caroling.
+          </p>
+
+          <form id="addStopForm" class="stack-form compact-form">
+            <div class="field">
+              <label for="stopHouseInput" class="field-label">Home / Family Name *</label>
+              <input id="stopHouseInput" type="text" placeholder="e.g. Mary &amp; David's Home" maxlength="120" required />
+            </div>
+            <div class="field">
+              <label for="stopAddressInput" class="field-label">Address / Landmark</label>
+              <input id="stopAddressInput" type="text" placeholder="Street, apartment, or landmark" maxlength="280" />
+            </div>
+            <div class="field">
+              <label for="stopMapsInput" class="field-label">Google Maps Link (optional)</label>
+              <input id="stopMapsInput" type="url" placeholder="https://maps.app.goo.gl/..." />
+            </div>
+            <button class="btn btn-glass btn-full" type="submit">+ Add Home to Tonight's Route</button>
+          </form>
+
+          <div id="manageStopsList" class="manage-stops-list"></div>
+        </div>
+
+        <!-- Tab 3: Settings -->
+        <div id="settingsTab" class="tab-panel">
+          <form id="settingsForm" class="stack-form">
+            <div class="field">
+              <label for="churchNameInput" class="field-label">Church / Ministry Name</label>
+              <input id="churchNameInput" type="text" maxlength="80" />
+            </div>
+            <div class="field">
+              <label for="groupNameInput" class="field-label">Page Title</label>
+              <input id="groupNameInput" type="text" maxlength="80" />
+            </div>
+            <button class="btn btn-glass btn-full" type="submit">Save Titles</button>
+          </form>
+
+          <hr class="divider" />
+
+          <div class="danger-zone">
+            <h4>Session Controls</h4>
+            <p class="tab-intro">Clear tonight's active carol house and history to start a fresh evening.</p>
+            <div class="danger-actions">
+              <button id="resetKeepStopsBtn" class="btn btn-glass btn-full" type="button">
+                Reset Active Location (Keep Planned Homes)
+              </button>
+              <button id="resetAllBtn" class="btn btn-danger btn-full" type="button">
+                Reset Everything for a New Night
+              </button>
+              <button id="lockCoordinatorBtn" class="btn btn-glass btn-full" type="button">
+                Lock Coordinator Panel
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span class="toast-dot"></span>
+    <span id="toastText"></span>
+  </div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <script src="app.js"></script>
+</body>
+</html>
