@@ -20,6 +20,16 @@ export function buildGoogleMapsViewUrl(lat, lng, address, mapsUrl = '') {
   return '';
 }
 
+export function buildWhatsAppShareUrl(text) {
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+export function shareViaWhatsApp({ title, message, publicUrl }) {
+  const url = publicUrl || (typeof window !== 'undefined' ? window.location.origin : '');
+  const fullText = [title, message, `Live Tracker: ${url}`].filter(Boolean).join('\n');
+  window.open(buildWhatsAppShareUrl(fullText), '_blank', 'noopener,noreferrer');
+}
+
 export function formatTimeAgo(isoString) {
   if (!isoString) return 'Updated recently';
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(isoString).getTime()) / 1000));
@@ -31,10 +41,14 @@ export function formatTimeAgo(isoString) {
   return `Updated ${diffHr} hour${diffHr === 1 ? '' : 's'} ago`;
 }
 
-export function formatClock(isoString) {
+export function formatClock(isoString, timezone = 'Asia/Kolkata') {
   if (!isoString) return '';
   try {
-    return new Date(isoString).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return new Date(isoString).toLocaleTimeString([], {
+      timeZone: timezone,
+      hour: 'numeric',
+      minute: '2-digit'
+    });
   } catch {
     return '';
   }

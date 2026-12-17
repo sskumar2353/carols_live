@@ -1,0 +1,18 @@
+{
+  "churchName": "Church Home Carols",
+  "groupName": "Live Carol Tracker",
+  "current": {
+    "houseName": "Starting Soon",
+    "address": "",
+    "lat": null,
+    "lng": null,
+    "mapsUrl": "",
+    "status": "standby",
+    "note": "The coordinator will share our first carol home location shortly.",
+    "updatedBy": "",
+    "updatedAt": "2026-12-15T09:41:04.368Z",
+    "activeStopId": null
+  },
+  "stops": [],
+  "history": []
+}

@@ -2,22 +2,25 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Calendar,
+  EyeOff,
   History,
   Home,
   LogOut,
+  RotateCcw,
   Search,
   Shield,
   Trash2,
   UserCheck,
   Users
 } from 'lucide-react';
-import { SectionHeader, StatusBadge } from '../components/ui/Primitives';
+import { ConfirmModal, SectionHeader, StatusBadge } from '../components/ui/Primitives';
 import { GlobalFeedList } from '../components/community/CreatePostModal';
 import { PickupRequestsPanel } from '../components/community/PickupRequestModal';
 import { apiFetch } from '../lib/api';
 import { formatClock, formatDisplayDate } from '../lib/maps';
 
-const SCHEDULE_STATUSES = ['Scheduled', 'Current', 'Completed', 'Skipped', 'Rescheduled'];
+const SCHEDULE_STATUSES = ['SCHEDULED', 'CURRENT', 'COMPLETED', 'SKIPPED', 'RESCHEDULED'];
 
 export function AdminDashboardPage({
   snapshot,
@@ -27,11 +30,19 @@ export function AdminDashboardPage({
   onNavigate,
   onLogout
 }) {
-  const [tab, setTab] = useState('users'); // users | houses | schedule | moderation | logs
-  const [usersData, setUsersData] = useState({ users: [], activeCoordinatorCount: 0, maxCoordinators: 5 });
+  const [tab, setTab] = useState('users'); // users | houses | schedule | events | moderation | logs
+  const [usersData, setUsersData] = useState({ users: [], coordinatorCount: 0, maxCoordinators: 5 });
   const [searchQ, setSearchQ] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [confirmState, setConfirmState] = useState(null);
+  const [busyConfirm, setBusyConfirm] = useState(false);
+
+  // Add Event form
+  const [eventName, setEventName] = useState('');
+  const [eventDate, setEventDate] = useState(snapshot?.today || '');
+  const [eventStart, setEventStart] = useState('18:30');
+  const [eventArea, setEventArea] = useState(snapshot?.settings?.area || '');
 
   // Add Coordinator form
   const [coordName, setCoordName] = useState('');
@@ -185,6 +196,7 @@ export function AdminDashboardPage({
     setErr('');
     try {
       const res = await apiFetch(`/api/admin/houses/${id}`, { method: 'DELETE' });
+      setMsg('House archived cleanly.');
       onSnapshotUpdate?.(res.snapshot);
     } catch (e) {
       setErr(e.message);
@@ -198,7 +210,7 @@ export function AdminDashboardPage({
       const res = await apiFetch('/api/admin/schedules', {
         method: 'POST',
         body: JSON.stringify({
-          house_id: schHouseId,
+          house_id: Number(schHouseId),
           date: schDate,
           planned_time: schTime
         })
@@ -226,17 +238,81 @@ export function AdminDashboardPage({
     reordered.splice(targetIdx, 0, moved);
     const res = await apiFetch('/api/admin/schedules/reorder', {
       method: 'POST',
-      body: JSON.stringify({ orderedIds: reordered.map((s) => s.id) })
+      body: JSON.stringify({
+        date: dayList[0]?.date,
+        orderedIds: reordered.map((s) => Number(s.id))
+      })
     });
     onSnapshotUpdate?.(res.snapshot);
   }
 
   async function deleteSchedule(id) {
     const res = await apiFetch(`/api/admin/schedules/${id}`, { method: 'DELETE' });
+    setMsg('Schedule entry deleted.');
     onSnapshotUpdate?.(res.snapshot);
   }
 
+  async function handleCreateEvent(e) {
+    e.preventDefault();
+    setErr('');
+    try {
+      const res = await apiFetch('/api/events', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: eventName,
+          event_date: eventDate,
+          start_time: eventStart,
+          area_label: eventArea
+        })
+      });
+      setEventName('');
+      setMsg('Carol event created.');
+      onSnapshotUpdate?.(res.snapshot);
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  }
+
+  async function handleModeratePost(postId, nextStatus, note = 'Moderated by admin') {
+    setErr('');
+    try {
+      const res = await apiFetch(`/api/admin/posts/${postId}/moderate`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus, moderation_note: note })
+      });
+      setMsg(`Post updated to ${nextStatus}.`);
+      onSnapshotUpdate?.(res.snapshot);
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  }
+
+  async function handleDismissReport(reportId) {
+    setErr('');
+    try {
+      const res = await apiFetch(`/api/admin/reports/${reportId}/dismiss`, { method: 'PATCH' });
+      onSnapshotUpdate?.(res.snapshot);
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  }
+
+  async function runConfirmedAction(extra) {
+    if (!confirmState) return;
+    setBusyConfirm(true);
+    setErr('');
+    try {
+      await confirmState.action(extra);
+      setConfirmState(null);
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusyConfirm(false);
+    }
+  }
+
   const coordinators = usersData.users.filter((u) => u.role === 'coordinator');
+  const coordCount = usersData.coordinatorCount ?? usersData.activeCoordinatorCount ?? 0;
 
   return (
     <div className="space-y-5">
@@ -260,7 +336,7 @@ export function AdminDashboardPage({
         <div className="card-warm p-4">
           <p className="text-[11px] font-bold uppercase text-[#4E5D56]">Coordinators</p>
           <p className="font-display text-2xl font-bold text-[#0F3D2E] mt-1">
-            {usersData.activeCoordinatorCount} / {usersData.maxCoordinators}
+            {coordCount} / {usersData.maxCoordinators || 5}
           </p>
         </div>
         <div className="card-warm p-4">
@@ -278,7 +354,11 @@ export function AdminDashboardPage({
         <div className="card-warm p-4">
           <p className="text-[11px] font-bold uppercase text-[#4E5D56]">Pending Pickups</p>
           <p className="font-display text-2xl font-bold text-[#B8322E] mt-1">
-            {(snapshot?.pickupRequests || []).filter((p) => p.status === 'pending').length}
+            {
+              (snapshot?.pickupRequests || []).filter((p) =>
+                ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'pending'].includes(p.status)
+              ).length
+            }
           </p>
         </div>
       </div>
@@ -289,8 +369,9 @@ export function AdminDashboardPage({
           { id: 'users', label: 'Users & 5 Coordinators', icon: Users },
           { id: 'houses', label: 'Manage Houses', icon: Home },
           { id: 'schedule', label: 'Manage Schedule', icon: UserCheck },
+          { id: 'events', label: 'Events & Reset', icon: Calendar },
           { id: 'moderation', label: 'Moderation', icon: Shield },
-          { id: 'logs', label: 'Activity Logs', icon: History }
+          { id: 'logs', label: 'Activity & Audit', icon: History }
         ].map((t) => {
           const Icon = t.icon;
           return (
@@ -331,7 +412,7 @@ export function AdminDashboardPage({
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="font-display text-lg font-bold">
-                  Authorized Coordinators ({usersData.activeCoordinatorCount} / 5)
+                  Authorized Coordinators ({coordCount} / 5)
                 </h3>
                 <p className="text-xs text-[#4E5D56]">
                   Strictly capped at 5 authorized coordinators who can update live house locations.
@@ -573,9 +654,17 @@ export function AdminDashboardPage({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDeleteHouse(h.id)}
+                    onClick={() =>
+                      setConfirmState({
+                        title: `Archive House: ${h.name}?`,
+                        description:
+                          'Future scheduled stops for this house will be removed while historical logs are preserved.',
+                        confirmLabel: 'Archive House',
+                        action: () => handleDeleteHouse(h.id)
+                      })
+                    }
                     className="p-1.5 rounded-lg text-[#B8322E] hover:bg-[#FBEAE9] cursor-pointer"
-                    title="Delete house"
+                    title="Archive house"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -663,7 +752,7 @@ export function AdminDashboardPage({
                     </button>
 
                     <select
-                      value={item.status}
+                      value={item.statusCode || item.status?.toUpperCase() || 'SCHEDULED'}
                       onChange={(e) => updateScheduleStatus(item, e.target.value)}
                       className="px-2.5 py-1.5 rounded-lg border border-[#E6DFD3] bg-[#FAF7F2] text-xs font-bold"
                     >
@@ -676,7 +765,14 @@ export function AdminDashboardPage({
 
                     <button
                       type="button"
-                      onClick={() => deleteSchedule(item.id)}
+                      onClick={() =>
+                        setConfirmState({
+                          title: `Delete Schedule Stop: ${item.house?.name}?`,
+                          description: `Remove ${item.house?.name} (${item.planned_time}) from ${item.date}.`,
+                          confirmLabel: 'Delete Stop',
+                          action: () => deleteSchedule(item.id)
+                        })
+                      }
                       className="p-1.5 rounded-lg text-[#B8322E] hover:bg-[#FBEAE9] cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -689,9 +785,214 @@ export function AdminDashboardPage({
         </div>
       )}
 
+      {/* TAB: EVENTS & LIFECYCLE CONTROLS */}
+      {tab === 'events' && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreateEvent} className="card-warm p-5 space-y-3">
+            <h3 className="font-display text-lg font-bold">Create Carol Event</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                placeholder="Event Name (e.g. Christmas Carols Day 2)"
+                value={eventName}
+                onChange={(e) => setEventName(e.target.value)}
+                className="px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm"
+                required
+              />
+              <input
+                type="text"
+                placeholder="Area Label"
+                value={eventArea}
+                onChange={(e) => setEventArea(e.target.value)}
+                className="px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm"
+              />
+              <input
+                type="date"
+                value={eventDate}
+                onChange={(e) => setEventDate(e.target.value)}
+                className="px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm"
+                required
+              />
+              <input
+                type="time"
+                value={eventStart}
+                onChange={(e) => setEventStart(e.target.value)}
+                className="px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm"
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-4 py-2.5 rounded-xl bg-[#0F3D2E] text-white text-xs font-bold cursor-pointer"
+            >
+              + Create Carol Event
+            </button>
+          </form>
+
+          {snapshot?.activeEvent && (
+            <div className="card-warm p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold uppercase text-[#C9962D]">Active Event Controls</p>
+                  <h3 className="font-display text-lg font-bold text-[#18211D]">
+                    {snapshot.activeEvent.name}
+                  </h3>
+                </div>
+                <StatusBadge status={snapshot.activeEvent.status} />
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                {snapshot.activeEvent.status === 'PAUSED' ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await apiFetch(`/api/events/${snapshot.activeEvent.id}/resume`, {
+                        method: 'POST',
+                        body: JSON.stringify({})
+                      });
+                      onSnapshotUpdate?.(res.snapshot);
+                      setMsg('Event resumed.');
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-[#0F3D2E] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Resume Event
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmState({
+                        title: 'Pause Carol Event?',
+                        description: 'Displays a temporary pause notice on the public dashboard.',
+                        confirmLabel: 'Pause Event',
+                        requireReason: true,
+                        reasonLabel: 'Pause reason',
+                        danger: false,
+                        action: async ({ reason }) => {
+                          const res = await apiFetch(`/api/events/${snapshot.activeEvent.id}/pause`, {
+                            method: 'POST',
+                            body: JSON.stringify({ reason })
+                          });
+                          onSnapshotUpdate?.(res.snapshot);
+                          setMsg('Event paused.');
+                        }
+                      })
+                    }
+                    className="px-3.5 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-xs font-bold text-[#18211D] cursor-pointer"
+                  >
+                    Pause Event
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfirmState({
+                      title: 'Cancel Today’s Carol Event?',
+                      description: 'Marks the event as CANCELLED on the public live screen.',
+                      confirmLabel: 'Cancel Event',
+                      requireReason: true,
+                      reasonLabel: 'Cancellation reason',
+                      action: async ({ reason }) => {
+                        const res = await apiFetch(`/api/events/${snapshot.activeEvent.id}/cancel`, {
+                          method: 'POST',
+                          body: JSON.stringify({ reason })
+                        });
+                        onSnapshotUpdate?.(res.snapshot);
+                        setMsg('Event cancelled.');
+                      }
+                    })
+                  }
+                  className="px-3.5 py-2 rounded-xl border border-[#F2C7C5] bg-[#FBEAE9] text-xs font-bold text-[#B8322E] cursor-pointer"
+                >
+                  Cancel Event
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfirmState({
+                      title: 'Reset Carol Event Progress?',
+                      description:
+                        'Resets all stops back to SCHEDULED and clears the active CURRENT location. Audit logs are retained.',
+                      confirmLabel: 'Reset Event',
+                      confirmPhrase: 'RESET EVENT',
+                      action: async ({ confirmPhrase }) => {
+                        const res = await apiFetch(`/api/events/${snapshot.activeEvent.id}/reset`, {
+                          method: 'POST',
+                          body: JSON.stringify({ confirmPhrase })
+                        });
+                        onSnapshotUpdate?.(res.snapshot);
+                        setMsg('Event reset cleanly.');
+                      }
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#B8322E] text-white text-xs font-bold cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset Event
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* TAB: MODERATION */}
       {tab === 'moderation' && (
         <div className="space-y-4">
+          {(snapshot?.postReports || []).length > 0 && (
+            <div className="card-warm p-5 space-y-3">
+              <h3 className="font-display text-lg font-bold text-[#B8322E]">
+                Community Post Reports ({snapshot.postReports.filter((r) => r.status === 'OPEN').length} open)
+              </h3>
+              <div className="space-y-2.5">
+                {snapshot.postReports.map((rep) => (
+                  <div
+                    key={rep.id}
+                    className="p-3.5 rounded-xl bg-[#FFFDF9] border border-[#F2C7C5] space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#18211D]">
+                        Reported by {rep.reporterName} &bull; Author: {rep.authorName}
+                      </span>
+                      <StatusBadge status={rep.status} />
+                    </div>
+                    <p className="text-xs text-[#4E5D56]">Reason: {rep.reason}</p>
+                    <p className="text-sm bg-white p-2.5 rounded-lg border border-[#E6DFD3]">
+                      “{rep.postMessage}”
+                    </p>
+                    {rep.status === 'OPEN' && (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleModeratePost(rep.post_id, 'HIDDEN', rep.reason)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <EyeOff className="w-3.5 h-3.5" /> Hide Post
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleModeratePost(rep.post_id, 'DELETED', rep.reason)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#B8322E] text-white text-xs font-bold cursor-pointer"
+                        >
+                          Delete Post
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDismissReport(rep.id)}
+                          className="px-2.5 py-1.5 rounded-lg border border-[#E6DFD3] bg-white text-xs font-semibold cursor-pointer"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="card-warm p-5 space-y-3">
             <h3 className="font-display text-lg font-bold">Moderate Pickup Requests</h3>
             <PickupRequestsPanel
@@ -710,39 +1011,104 @@ export function AdminDashboardPage({
               onViewLocation={onViewLocation}
               onPostDeleted={onSnapshotUpdate}
             />
+
+            {(snapshot?.moderatedPosts || []).length > 0 && (
+              <div className="pt-3 border-t border-[#E6DFD3] space-y-2">
+                <p className="text-xs font-bold uppercase text-[#4E5D56]">Hidden / Moderated Posts</p>
+                {snapshot.moderatedPosts.map((mp) => (
+                  <div
+                    key={mp.id}
+                    className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3] flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <p className="text-xs font-bold text-[#18211D]">
+                        {mp.userName} &bull; {mp.status}
+                      </p>
+                      <p className="text-xs text-[#4E5D56]">{mp.message}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleModeratePost(mp.id, 'ACTIVE', 'Restored by admin')}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#0F3D2E] text-white text-xs font-bold cursor-pointer"
+                    >
+                      Restore
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* TAB: ACTIVITY LOGS */}
+      {/* TAB: ACTIVITY & AUDIT LOGS */}
       {tab === 'logs' && (
-        <div className="card-warm p-5 space-y-3">
-          <h3 className="font-display text-lg font-bold">Coordinator Activity Logs</h3>
-          <div className="space-y-2">
-            {(snapshot?.activityLogs || []).map((log) => (
-              <div
-                key={log.id}
-                className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3] flex flex-wrap items-center justify-between gap-2"
-              >
-                <div>
-                  <p className="text-sm font-bold text-[#18211D]">
-                    {log.house_name} &mdash; <span className="font-normal">{log.action}</span>
-                  </p>
-                  <p className="text-xs text-[#4E5D56]">
-                    By {log.coordinator_name} &bull; {log.location_label}
-                  </p>
+        <div className="space-y-4">
+          <div className="card-warm p-5 space-y-3">
+            <h3 className="font-display text-lg font-bold">Coordinator Activity Logs</h3>
+            <div className="space-y-2">
+              {(snapshot?.activityLogs || []).map((log) => (
+                <div
+                  key={log.id}
+                  className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3] flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-[#18211D]">
+                      {log.houseName || log.house_name} &mdash;{' '}
+                      <span className="font-normal">{log.action}</span>
+                    </p>
+                    <p className="text-xs text-[#4E5D56]">
+                      By {log.coordinatorName || log.coordinator_name} &bull;{' '}
+                      {log.locationLabel || log.location_label}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {log.status && <StatusBadge status={log.status} />}
+                    <span className="font-mono-tech text-xs text-[#809188]">
+                      {formatClock(log.created_at)}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  {log.status && <StatusBadge status={log.status} />}
-                  <span className="font-mono-tech text-xs text-[#809188]">
-                    {formatClock(log.created_at)}
-                  </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="card-warm p-5 space-y-3">
+            <h3 className="font-display text-lg font-bold">Security &amp; Compliance Audit Trail</h3>
+            <div className="space-y-2">
+              {(snapshot?.auditLogs || []).map((al) => (
+                <div
+                  key={al.id}
+                  className="p-3 rounded-xl bg-white border border-[#E6DFD3] flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <span className="font-mono-tech font-bold text-[#0F3D2E]">{al.action}</span>{' '}
+                    <span className="text-[#4E5D56]">
+                      ({al.entity_type} #{al.entity_id})
+                    </span>
+                    <p className="text-[#4E5D56] mt-0.5">Actor: {al.actorName}</p>
+                  </div>
+                  <span className="font-mono-tech text-[#809188]">{formatClock(al.created_at)}</span>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        onClose={() => setConfirmState(null)}
+        onConfirm={runConfirmedAction}
+        title={confirmState?.title}
+        description={confirmState?.description}
+        confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+        confirmPhrase={confirmState?.confirmPhrase || ''}
+        requireReason={Boolean(confirmState?.requireReason)}
+        reasonLabel={confirmState?.reasonLabel || 'Reason'}
+        danger={confirmState?.danger !== false}
+        busy={busyConfirm}
+      />
     </div>
   );
 }

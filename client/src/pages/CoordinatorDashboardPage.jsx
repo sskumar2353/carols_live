@@ -5,16 +5,20 @@ import {
   Calendar,
   Car,
   CheckCircle2,
+  Clock,
   LocateFixed,
   LogOut,
   MapPin,
-  PlusCircle
+  PauseCircle,
+  PlayCircle,
+  PlusCircle,
+  SkipForward
 } from 'lucide-react';
 import { InteractiveLeafletMap } from '../components/map/InteractiveLeafletMap';
 import { PickupRequestsPanel } from '../components/community/PickupRequestModal';
 import { ScheduleBoard } from '../components/schedule/ScheduleViews';
-import { Modal, SectionHeader, StatusBadge } from '../components/ui/Primitives';
-import { apiFetch } from '../lib/api';
+import { ConfirmModal, Modal, SectionHeader, StatusBadge } from '../components/ui/Primitives';
+import { apiFetch, makeIdempotencyKey } from '../lib/api';
 
 const STATUS_OPTIONS = ['AT HOUSE', 'MOVING', 'BREAK', 'COMPLETED FOR TODAY'];
 
@@ -47,6 +51,14 @@ export function CoordinatorDashboardPage({
   const [annMsg, setAnnMsg] = useState('');
   const [annPinned, setAnnPinned] = useState(true);
 
+  // Exception / Pause controls
+  const [pauseModalOpen, setPauseModalOpen] = useState(false);
+  const [skipTarget, setSkipTarget] = useState(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState(null);
+  const [rescheduleDate, setRescheduleDate] = useState(snapshot?.tomorrow || snapshot?.today || '');
+  const [rescheduleTime, setRescheduleTime] = useState('8:00 PM');
+  const [rescheduleReason, setRescheduleReason] = useState('');
+
   if (!user || (user.role !== 'coordinator' && user.role !== 'admin')) {
     return (
       <div className="card-warm p-6 text-center space-y-3">
@@ -66,8 +78,12 @@ export function CoordinatorDashboardPage({
   }
 
   const cur = snapshot?.currentLocation;
+  const activeEvent = snapshot?.activeEvent;
+  const isPaused = activeEvent?.status === 'PAUSED';
   const nextHouse = snapshot?.todaySchedules?.find((s) => s.status === 'Scheduled') || null;
-  const pendingPickups = (snapshot?.pickupRequests || []).filter((p) => p.status === 'pending');
+  const pendingPickups = (snapshot?.pickupRequests || []).filter((p) =>
+    ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'pending'].includes(p.status)
+  );
 
   function openUpdateModal() {
     setSelectedHouseId(cur?.house_id || snapshot?.houses?.[0]?.id || '');
@@ -82,7 +98,7 @@ export function CoordinatorDashboardPage({
 
   function handleSelectExistingHouse(houseId) {
     setSelectedHouseId(houseId);
-    const found = (snapshot?.houses || []).find((h) => h.id === houseId);
+    const found = (snapshot?.houses || []).find((h) => Number(h.id) === Number(houseId));
     if (found) {
       setLat(found.latitude);
       setLng(found.longitude);
@@ -115,10 +131,21 @@ export function CoordinatorDashboardPage({
     try {
       const payload =
         mode === 'existing'
-          ? { house_id: selectedHouseId, latitude: lat, longitude: lng, status, note }
+          ? {
+              house_id: Number(selectedHouseId),
+              latitude: lat,
+              longitude: lng,
+              status,
+              note
+            }
           : {
-              houseName: newName,
-              address: newAddress,
+              newHouse: {
+                name: newName,
+                hostName: newName,
+                address: newAddress,
+                latitude: lat,
+                longitude: lng
+              },
               latitude: lat,
               longitude: lng,
               status,
@@ -126,6 +153,7 @@ export function CoordinatorDashboardPage({
             };
       const res = await apiFetch('/api/carols/current', {
         method: 'PUT',
+        headers: { 'X-Idempotency-Key': makeIdempotencyKey() },
         body: JSON.stringify(payload)
       });
       onSnapshotUpdate?.(res.snapshot);
@@ -142,7 +170,11 @@ export function CoordinatorDashboardPage({
     setBusy(true);
     setFeedback('');
     try {
-      const res = await apiFetch('/api/carols/mark-completed', { method: 'POST' });
+      const res = await apiFetch('/api/carols/mark-completed', {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': makeIdempotencyKey() },
+        body: JSON.stringify({})
+      });
       onSnapshotUpdate?.(res.snapshot);
       setFeedback(`Marked ${cur?.house?.name} as Completed!`);
     } catch (err) {
@@ -158,14 +190,92 @@ export function CoordinatorDashboardPage({
     try {
       const res = await apiFetch('/api/carols/move-next', {
         method: 'POST',
-        body: JSON.stringify({ status: 'MOVING' })
+        headers: { 'X-Idempotency-Key': makeIdempotencyKey() },
+        body: JSON.stringify({})
       });
       onSnapshotUpdate?.(res.snapshot);
       setFeedback(
-        res.completedDay
+        res.finished
           ? "All of today's scheduled houses are complete!"
           : `Moved group to ${res.snapshot.currentLocation?.house?.name}!`
       );
+    } catch (err) {
+      setFeedback(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePauseEvent({ reason }) {
+    if (!activeEvent) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/api/events/${activeEvent.id}/pause`, {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      });
+      onSnapshotUpdate?.(res.snapshot);
+      setPauseModalOpen(false);
+      setFeedback(`Event paused: ${reason}`);
+    } catch (err) {
+      setFeedback(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResumeEvent() {
+    if (!activeEvent) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/api/events/${activeEvent.id}/resume`, {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      onSnapshotUpdate?.(res.snapshot);
+      setFeedback('Carol event resumed!');
+    } catch (err) {
+      setFeedback(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSkipHouse({ reason }) {
+    if (!skipTarget) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/api/carols/schedules/${skipTarget.id}/skip`, {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      });
+      onSnapshotUpdate?.(res.snapshot);
+      setSkipTarget(null);
+      setFeedback(`Skipped ${skipTarget.house?.name}.`);
+    } catch (err) {
+      setFeedback(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRescheduleSubmit(e) {
+    e.preventDefault();
+    if (!rescheduleTarget) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/api/carols/schedules/${rescheduleTarget.id}/reschedule`, {
+        method: 'POST',
+        body: JSON.stringify({
+          newDate: rescheduleDate,
+          newTime: rescheduleTime,
+          reason: rescheduleReason
+        })
+      });
+      onSnapshotUpdate?.(res.snapshot);
+      setRescheduleTarget(null);
+      setRescheduleReason('');
+      setFeedback(`Rescheduled ${rescheduleTarget.house?.name}.`);
     } catch (err) {
       setFeedback(err.message);
     } finally {
@@ -264,6 +374,35 @@ export function CoordinatorDashboardPage({
             {nextHouse.planned_time})
           </p>
         )}
+
+        {activeEvent && (
+          <div className="pt-2 border-t border-white/15 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-[#D6E7DF]">
+              Event Status: <strong className="text-[#F2D18A]">{activeEvent.status}</strong>
+            </span>
+            {isPaused ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleResumeEvent}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-400 text-[#0B2E22] text-xs font-extrabold cursor-pointer"
+              >
+                <PlayCircle className="w-3.5 h-3.5" />
+                Resume Carols
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busy || activeEvent.status === 'CANCELLED'}
+                onClick={() => setPauseModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+              >
+                <PauseCircle className="w-3.5 h-3.5" />
+                Pause Event
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Quick Secondary Controls */}
@@ -307,8 +446,50 @@ export function CoordinatorDashboardPage({
       </div>
 
       {activeSubView === 'schedule' && (
-        <div className="card-warm p-5">
-          <ScheduleBoard snapshot={snapshot} onViewOnMap={onViewLocation} />
+        <div className="space-y-4">
+          <div className="card-warm p-5 space-y-3">
+            <h3 className="font-display text-base font-bold text-[#18211D]">
+              Exception Management (Skip / Reschedule)
+            </h3>
+            {(snapshot?.todaySchedules || [])
+              .filter((s) => ['Current', 'Scheduled', 'Rescheduled'].includes(s.status))
+              .map((s) => (
+                <div
+                  key={s.id}
+                  className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3] flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <p className="font-bold text-sm text-[#18211D]">{s.house?.name}</p>
+                    <p className="text-xs text-[#4E5D56]">
+                      #{s.sequence} &bull; {s.planned_time} &bull; {s.status}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSkipTarget(s)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E6DFD3] bg-white text-xs font-bold text-[#B8322E] cursor-pointer"
+                    >
+                      <SkipForward className="w-3.5 h-3.5" /> Skip
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRescheduleTarget(s);
+                        setRescheduleDate(s.date);
+                        setRescheduleTime(s.planned_time);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E6DFD3] bg-white text-xs font-bold text-[#0F3D2E] cursor-pointer"
+                    >
+                      <Clock className="w-3.5 h-3.5" /> Reschedule
+                    </button>
+                  </div>
+                </div>
+              ))}
+          </div>
+          <div className="card-warm p-5">
+            <ScheduleBoard snapshot={snapshot} onViewOnMap={onViewLocation} />
+          </div>
         </div>
       )}
 
@@ -509,6 +690,87 @@ export function CoordinatorDashboardPage({
             className="w-full py-3 rounded-xl bg-[#0F3D2E] text-white font-bold text-sm cursor-pointer"
           >
             Publish Announcement
+          </button>
+        </form>
+      </Modal>
+
+      <ConfirmModal
+        open={pauseModalOpen}
+        onClose={() => setPauseModalOpen(false)}
+        onConfirm={handlePauseEvent}
+        title="Pause Carol Event?"
+        description="Public viewers will see that carols are temporarily paused along with your reason."
+        confirmLabel="Pause Event"
+        requireReason
+        reasonLabel="Pause reason (e.g. Dinner break, rain delay)"
+        danger={false}
+        busy={busy}
+      />
+
+      <ConfirmModal
+        open={Boolean(skipTarget)}
+        onClose={() => setSkipTarget(null)}
+        onConfirm={handleSkipHouse}
+        title={`Skip ${skipTarget?.house?.name}?`}
+        description="This house will be marked as SKIPPED in today's schedule."
+        confirmLabel="Confirm Skip"
+        requireReason
+        reasonLabel="Reason for skipping"
+        busy={busy}
+      />
+
+      <Modal
+        open={Boolean(rescheduleTarget)}
+        onClose={() => setRescheduleTarget(null)}
+        title={`Reschedule ${rescheduleTarget?.house?.name || 'House'}`}
+        subtitle="Move this visit to another date or time"
+      >
+        <form onSubmit={handleRescheduleSubmit} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#4E5D56] mb-1">
+                New Date
+              </label>
+              <input
+                type="date"
+                value={rescheduleDate}
+                onChange={(e) => setRescheduleDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#4E5D56] mb-1">
+                New Planned Time
+              </label>
+              <input
+                type="text"
+                value={rescheduleTime}
+                onChange={(e) => setRescheduleTime(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm"
+                required
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-bold uppercase text-[#4E5D56] mb-1">
+              Reason
+            </label>
+            <input
+              type="text"
+              value={rescheduleReason}
+              onChange={(e) => setRescheduleReason(e.target.value)}
+              placeholder="e.g. Host family requested tomorrow evening"
+              className="w-full px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm"
+              required
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={busy}
+            className="w-full py-3 rounded-xl bg-[#0F3D2E] text-white font-bold text-sm cursor-pointer"
+          >
+            Save Reschedule
           </button>
         </form>
       </Modal>

@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Car, CheckCircle2, LocateFixed, MapPin, Users } from 'lucide-react';
+import { Car, CheckCircle2, LocateFixed, Lock, MapPin, Share2, Users } from 'lucide-react';
 import { Modal, StatusBadge, EmptyState } from '../ui/Primitives';
 import { apiFetch } from '../../lib/api';
-import { formatTimeAgo } from '../../lib/maps';
+import { formatTimeAgo, shareViaWhatsApp } from '../../lib/maps';
 
 export function PickupRequestModal({ open, onClose, user, onOpenAuth, onSuccess }) {
   const [message, setMessage] = useState('');
@@ -94,7 +94,7 @@ export function PickupRequestModal({ open, onClose, user, onOpenAuth, onSuccess 
             <input
               type="number"
               min={1}
-              max={20}
+              max={30}
               value={peopleCount}
               onChange={(e) => setPeopleCount(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm font-medium focus:outline-none focus:border-[#0F3D2E]"
@@ -123,9 +123,12 @@ export function PickupRequestModal({ open, onClose, user, onOpenAuth, onSuccess 
               className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl border border-[#0F3D2E]/25 bg-white hover:bg-[#E4EFEA] text-[#0F3D2E] font-bold text-xs cursor-pointer"
             >
               <LocateFixed className="w-4 h-4" />
-              {coords ? 'Update My Current Location' : 'Share My Current Location (Optional)'}
+              {coords ? 'Update My Current Location' : 'Share My Current GPS (Staff Only View)'}
             </button>
-            {gpsStatus && <p className="text-xs text-[#4E5D56] text-center">{gpsStatus}</p>}
+            <p className="text-[11px] text-[#4E5D56] text-center">
+              GPS coordinates are visible only to authorized coordinators/admin and auto-cleared after completion.
+            </p>
+            {gpsStatus && <p className="text-xs text-[#0F3D2E] font-semibold text-center">{gpsStatus}</p>}
           </div>
 
           <label className="flex items-center gap-2 text-xs text-[#4E5D56] cursor-pointer">
@@ -135,7 +138,7 @@ export function PickupRequestModal({ open, onClose, user, onOpenAuth, onSuccess 
               onChange={(e) => setAlsoPost(e.target.checked)}
               className="rounded border-[#E6DFD3] accent-[#0F3D2E]"
             />
-            Also show this pickup request in the Global Community Feed
+            Also announce this pickup need in the Global Community Feed (without exact GPS)
           </label>
 
           {error && <p className="text-xs text-[#B8322E] font-semibold">{error}</p>}
@@ -153,6 +156,8 @@ export function PickupRequestModal({ open, onClose, user, onOpenAuth, onSuccess 
   );
 }
 
+const ACTIVE_PICKUP_STATUSES = ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'pending'];
+
 export function PickupRequestsPanel({
   requests = [],
   user,
@@ -164,8 +169,7 @@ export function PickupRequestsPanel({
   const items = limit ? requests.slice(0, limit) : requests;
   const isStaff = user && (user.role === 'coordinator' || user.role === 'admin');
 
-  async function toggleStatus(reqItem) {
-    const nextStatus = reqItem.status === 'pending' ? 'handled' : 'pending';
+  async function updateStatus(reqItem, nextStatus) {
     const res = await apiFetch(`/api/pickups/${reqItem.id}`, {
       method: 'PATCH',
       body: JSON.stringify({ status: nextStatus })
@@ -194,12 +198,13 @@ export function PickupRequestsPanel({
         />
       ) : (
         items.map((reqItem) => {
-          const canManage = isStaff || (user && user.id === reqItem.user_id);
+          const isRequester = user && Number(user.id) === Number(reqItem.user_id);
+          const isOpen = ACTIVE_PICKUP_STATUSES.includes(reqItem.status);
           return (
             <div
               key={reqItem.id}
               className={`p-4 rounded-2xl border ${
-                reqItem.status === 'pending'
+                isOpen
                   ? 'bg-[#FFFDF9] border-[#F2C7C5]'
                   : 'bg-[#FAF7F2]/70 border-[#E6DFD3] opacity-75'
               }`}
@@ -217,6 +222,7 @@ export function PickupRequestsPanel({
                     <Users className="w-3.5 h-3.5" />
                     {reqItem.people_count} {reqItem.people_count === 1 ? 'person' : 'people'} &bull;{' '}
                     {formatTimeAgo(reqItem.created_at)}
+                    {reqItem.handledByName && ` • Assigned: ${reqItem.handledByName}`}
                   </p>
                 </div>
               </div>
@@ -224,7 +230,7 @@ export function PickupRequestsPanel({
               <p className="text-sm text-[#18211D] mt-2">“{reqItem.message}”</p>
 
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                {reqItem.has_location && (
+                {reqItem.has_location && typeof reqItem.latitude === 'number' && (
                   <button
                     type="button"
                     onClick={() =>
@@ -241,14 +247,49 @@ export function PickupRequestsPanel({
                   </button>
                 )}
 
-                {canManage && (
+                {reqItem.locationRestricted && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3] text-[11px] text-[#4E5D56]">
+                    <Lock className="w-3 h-3" />
+                    GPS visible to Coordinators
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    shareViaWhatsApp({
+                      title: '🚗 Pickup Request — Christmas Carols',
+                      message: `${reqItem.userName} (${reqItem.people_count} people): "${reqItem.message}"`
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E6DFD3] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#18211D] cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-[#0F3D2E]" />
+                  Share
+                </button>
+
+                {isStaff && (
+                  <select
+                    value={reqItem.status}
+                    onChange={(e) => updateStatus(reqItem, e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl border border-[#E6DFD3] bg-white text-xs font-bold text-[#18211D] cursor-pointer"
+                  >
+                    <option value="REQUESTED">REQUESTED</option>
+                    <option value="ACCEPTED">ACCEPTED</option>
+                    <option value="IN_PROGRESS">IN_PROGRESS</option>
+                    <option value="COMPLETED">COMPLETED</option>
+                    <option value="CANCELLED">CANCELLED</option>
+                  </select>
+                )}
+
+                {!isStaff && isRequester && isOpen && (
                   <button
                     type="button"
-                    onClick={() => toggleStatus(reqItem)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E6DFD3] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#18211D] cursor-pointer"
+                    onClick={() => updateStatus(reqItem, 'CANCELLED')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E6DFD3] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#B8322E] cursor-pointer"
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#0F3D2E]" />
-                    {reqItem.status === 'pending' ? 'Mark Handled' : 'Reopen'}
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Cancel Request
                   </button>
                 )}
               </div>

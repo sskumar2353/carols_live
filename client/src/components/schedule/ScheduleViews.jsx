@@ -338,11 +338,16 @@ export function ScheduleBoard({ snapshot, onViewOnMap }) {
                 {otherToday.map((s) => (
                   <div
                     key={s.id}
-                    className="p-3 rounded-xl bg-white border border-[#E6DFD3] flex items-center justify-between"
+                    className="p-3 rounded-xl bg-white border border-[#E6DFD3] flex items-center justify-between gap-2"
                   >
                     <div>
                       <p className="font-bold text-sm text-[#18211D]">{s.house?.name}</p>
                       <p className="text-xs text-[#4E5D56]">{s.planned_time}</p>
+                      {(s.skip_reason || s.reschedule_reason) && (
+                        <p className="text-xs text-[#9A6F14] mt-0.5">
+                          Reason: {s.skip_reason || s.reschedule_reason}
+                        </p>
+                      )}
                     </div>
                     <StatusBadge status={s.status} />
                   </div>

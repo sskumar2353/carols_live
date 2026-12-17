@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { LocateFixed, MapPin, MessageSquare, Trash2 } from 'lucide-react';
-import { Modal, EmptyState } from '../ui/Primitives';
+import { Flag, LocateFixed, MapPin, MessageSquare, Trash2 } from 'lucide-react';
+import { Modal, EmptyState, ConfirmModal } from '../ui/Primitives';
 import { apiFetch } from '../../lib/api';
 import { formatTimeAgo } from '../../lib/maps';
 
@@ -134,12 +134,44 @@ export function CreatePostModal({ open, onClose, user, onOpenAuth, onSuccess }) 
 }
 
 export function GlobalFeedList({ posts = [], user, onViewLocation, onPostDeleted, limit = null }) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [reportTargetId, setReportTargetId] = useState(null);
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
   const items = limit ? posts.slice(0, limit) : posts;
   const isModerator = user && (user.role === 'coordinator' || user.role === 'admin');
 
-  async function handleDelete(postId) {
-    const res = await apiFetch(`/api/posts/${postId}`, { method: 'DELETE' });
-    onPostDeleted?.(res.snapshot);
+  async function confirmDelete() {
+    if (!confirmDeleteId) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/api/posts/${confirmDeleteId}`, { method: 'DELETE' });
+      setConfirmDeleteId(null);
+      onPostDeleted?.(res.snapshot);
+    } catch (err) {
+      setNotice(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmReport({ reason }) {
+    if (!reportTargetId) return;
+    setBusy(true);
+    try {
+      await apiFetch(`/api/posts/${reportTargetId}/report`, {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      });
+      setReportTargetId(null);
+      setNotice('Thank you. Post reported for coordinator/admin review.');
+    } catch (err) {
+      setNotice(err.message);
+      setReportTargetId(null);
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (items.length === 0) {
@@ -154,8 +186,15 @@ export function GlobalFeedList({ posts = [], user, onViewLocation, onPostDeleted
 
   return (
     <div className="space-y-3">
+      {notice && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-[#E4EFEA] border border-[#C1DDD0] text-xs font-semibold text-[#0F3D2E]">
+          {notice}
+        </div>
+      )}
+
       {items.map((post) => {
-        const canDelete = (user && user.id === post.user_id) || isModerator;
+        const canDelete = (user && Number(user.id) === Number(post.user_id)) || isModerator;
+        const canReport = user && Number(user.id) !== Number(post.user_id);
         return (
           <div key={post.id} className="p-4 rounded-2xl bg-white border border-[#E6DFD3]">
             <div className="flex items-start justify-between gap-2">
@@ -174,21 +213,33 @@ export function GlobalFeedList({ posts = [], user, onViewLocation, onPostDeleted
                 <span className="text-xs text-[#809188]">{formatTimeAgo(post.created_at)}</span>
               </div>
 
-              {canDelete && (
-                <button
-                  type="button"
-                  onClick={() => handleDelete(post.id)}
-                  className="p-1.5 rounded-lg text-[#809188] hover:text-[#B8322E] hover:bg-[#FBEAE9] cursor-pointer"
-                  title="Delete post"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
+              <div className="flex items-center gap-1">
+                {canReport && (
+                  <button
+                    type="button"
+                    onClick={() => setReportTargetId(post.id)}
+                    className="p-1.5 rounded-lg text-[#809188] hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
+                    title="Report post"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {canDelete && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(post.id)}
+                    className="p-1.5 rounded-lg text-[#809188] hover:text-[#B8322E] hover:bg-[#FBEAE9] cursor-pointer"
+                    title="Delete post"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
             <p className="text-sm text-[#18211D] mt-1.5 leading-relaxed">{post.message}</p>
 
-            {post.has_location && (
+            {post.has_location && typeof post.latitude === 'number' && (
               <button
                 type="button"
                 onClick={() =>
@@ -207,6 +258,29 @@ export function GlobalFeedList({ posts = [], user, onViewLocation, onPostDeleted
           </div>
         );
       })}
+
+      <ConfirmModal
+        open={Boolean(confirmDeleteId)}
+        onClose={() => setConfirmDeleteId(null)}
+        onConfirm={confirmDelete}
+        title="Delete Community Post?"
+        description="This post will be removed from the public community feed."
+        confirmLabel="Delete Post"
+        busy={busy}
+      />
+
+      <ConfirmModal
+        open={Boolean(reportTargetId)}
+        onClose={() => setReportTargetId(null)}
+        onConfirm={confirmReport}
+        title="Report Community Post"
+        description="Flag this message for review by the church coordinators and Super Admin."
+        confirmLabel="Submit Report"
+        requireReason
+        reasonLabel="Why are you reporting this post?"
+        danger={false}
+        busy={busy}
+      />
     </div>
   );
 }

@@ -1,35 +1,100 @@
 import React from 'react';
-import { MapPin, Navigation, Users, Clock, UserCheck, ExternalLink, Phone } from 'lucide-react';
+import {
+  MapPin,
+  Navigation,
+  Users,
+  Clock,
+  UserCheck,
+  ExternalLink,
+  Phone,
+  Share2,
+  PauseCircle,
+  CheckCircle2,
+  XCircle
+} from 'lucide-react';
 import { StatusBadge } from '../ui/Primitives';
-import { buildGoogleMapsDirUrl, buildGoogleMapsViewUrl, formatTimeAgo } from '../../lib/maps';
+import {
+  buildGoogleMapsDirUrl,
+  buildGoogleMapsViewUrl,
+  formatTimeAgo,
+  shareViaWhatsApp
+} from '../../lib/maps';
 
 export function LiveCurrentHouseCard({
   snapshot,
   onJoinCarols,
   onOpenMap,
   onNeedPickup,
+  connectionState = 'connected',
   compact = false
 }) {
   const cur = snapshot?.currentLocation;
+  const event = snapshot?.activeEvent;
   const house = cur?.house;
+  const timezone = snapshot?.timezone || 'Asia/Kolkata';
+
+  const eventStatus = event?.status || (cur?.status === 'STARTING SOON' ? 'UPCOMING' : 'LIVE');
   const dirUrl = buildGoogleMapsDirUrl(cur?.latitude, cur?.longitude, house?.address, house?.mapsUrl);
   const viewUrl = buildGoogleMapsViewUrl(cur?.latitude, cur?.longitude, house?.address, house?.mapsUrl);
   const participantCount = snapshot?.settings?.activeParticipantCount || 0;
-  const isStandby = cur?.status === 'STARTING SOON';
+
+  const isOffline = connectionState === 'offline';
+  const isStandby = eventStatus === 'UPCOMING' || cur?.status === 'STARTING SOON';
+  const isPaused = eventStatus === 'PAUSED' || cur?.status === 'BREAK';
+  const isCompleted = eventStatus === 'COMPLETED' || cur?.status === 'COMPLETED FOR TODAY';
+  const isCancelled = eventStatus === 'CANCELLED';
+
+  let headlineBanner = 'LIVE NOW • WE ARE HERE';
+  let bannerClass = 'bg-[#B8322E] text-white';
+  let showLiveDot = !isOffline;
+
+  if (isOffline) {
+    headlineBanner = 'OFFLINE • LAST KNOWN LOCATION';
+    bannerClass = 'bg-amber-400 text-[#1A1102]';
+    showLiveDot = false;
+  } else if (isCancelled) {
+    headlineBanner = "TODAY'S CAROLS CANCELLED";
+    bannerClass = 'bg-stone-200 text-stone-800';
+    showLiveDot = false;
+  } else if (isCompleted) {
+    headlineBanner = 'CAROLS COMPLETED FOR TODAY';
+    bannerClass = 'bg-[#E4EFEA] text-[#0F3D2E]';
+    showLiveDot = false;
+  } else if (isPaused) {
+    headlineBanner = 'CAROLS TEMPORARILY PAUSED';
+    bannerClass = 'bg-amber-400 text-[#1A1102]';
+    showLiveDot = false;
+  } else if (isStandby) {
+    const startClock = event?.start_time ? event.start_time.slice(0, 5) : '6:30 PM';
+    headlineBanner = `CHRISTMAS HOME CAROLS • STARTS AT ${startClock}`;
+    bannerClass = 'bg-[#C8962E] text-[#1A1102]';
+    showLiveDot = false;
+  }
+
+  function handleWhatsAppShare() {
+    const placeLine = house?.name
+      ? `Currently at: ${house.name}\nAddress: ${house.address}${dirUrl ? `\nDirections: ${dirUrl}` : ''}`
+      : `Join ${snapshot?.settings?.churchName || "The Potter's Church"} Christmas Carols Live!`;
+    shareViaWhatsApp({
+      title: `🎄 ${snapshot?.settings?.churchName || "The Potter's Church"} — Christmas Carols`,
+      message: `${headlineBanner}\n${placeLine}`
+    });
+  }
 
   return (
     <section className="hero-pine text-white rounded-3xl p-5 sm:p-7 shadow-xl border border-[#1E5944] relative overflow-hidden">
       {/* Top LIVE Row */}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div
-          className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-extrabold tracking-wider uppercase shadow ${
-            isStandby ? 'bg-[#C8962E] text-[#1A1102]' : 'bg-[#B8322E] text-white'
-          }`}
+          className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-extrabold tracking-wider uppercase shadow ${bannerClass}`}
         >
-          {!isStandby && <span className="w-2 h-2 rounded-full bg-white live-pulse-dot" />}
-          {isStandby ? 'CAROLS SCHEDULED' : 'LIVE NOW • WE ARE HERE'}
+          {showLiveDot && <span className="w-2 h-2 rounded-full bg-white live-pulse-dot" />}
+          {isPaused && <PauseCircle className="w-3.5 h-3.5" />}
+          {isCompleted && <CheckCircle2 className="w-3.5 h-3.5" />}
+          {isCancelled && <XCircle className="w-3.5 h-3.5" />}
+          {headlineBanner}
         </div>
-        <StatusBadge status={cur?.status || 'AT HOUSE'} pulse={cur?.status === 'AT HOUSE'} />
+        <StatusBadge status={isCancelled ? 'CANCELLED' : cur?.status || 'STARTING SOON'} pulse={showLiveDot && cur?.status === 'AT HOUSE'} />
       </div>
 
       {/* Main House Info */}
@@ -44,18 +109,29 @@ export function LiveCurrentHouseCard({
             {snapshot?.settings?.churchName || "The Potter's Church"} &bull; Where Are The Carols Now?
           </p>
         </div>
+
         <h2 className="font-display text-2xl sm:text-4xl font-bold text-white leading-tight">
-          {house?.name || 'Christmas Carols Starting Soon'}
+          {isCancelled
+            ? "Today's carols have been cancelled"
+            : isCompleted
+            ? 'Carols completed for today'
+            : house?.name || 'Christmas Home Carols Starting Soon'}
         </h2>
 
-        {house?.hostName && house.hostName !== house.name && (
+        {!isCancelled && !isCompleted && house?.hostName && house.hostName !== house.name && (
           <p className="text-sm text-[#D6E7DF] font-medium">Host: {house.hostName}</p>
         )}
 
-        <div className="flex items-start gap-2 text-sm sm:text-base text-[#EAF4EF] pt-1">
-          <MapPin className="w-4 h-4 text-[#F2D18A] shrink-0 mt-1" />
-          <span>{house?.address || 'Location will be updated shortly'}</span>
-        </div>
+        {!isCancelled && (
+          <div className="flex items-start gap-2 text-sm sm:text-base text-[#EAF4EF] pt-1">
+            <MapPin className="w-4 h-4 text-[#F2D18A] shrink-0 mt-1" />
+            <span>
+              {house?.address ||
+                event?.area_label ||
+                'First carol house location will be published once the group starts.'}
+            </span>
+          </div>
+        )}
 
         {house?.contact && (
           <p className="text-xs text-[#F2D18A] font-semibold flex items-center gap-1.5 pt-0.5">
@@ -64,9 +140,13 @@ export function LiveCurrentHouseCard({
           </p>
         )}
 
-        {cur?.note && (
+        {(event?.cancel_reason || event?.pause_reason || cur?.note) && (
           <div className="mt-3 px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15 text-sm text-[#FFF7E2]">
-            {cur.note}
+            {isCancelled
+              ? `Reason: ${event.cancel_reason}`
+              : isPaused && event?.pause_reason
+              ? `Paused: ${event.pause_reason}`
+              : cur?.note}
           </div>
         )}
       </div>
@@ -75,7 +155,7 @@ export function LiveCurrentHouseCard({
       <div className="mt-4 pt-4 border-t border-white/15 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#CBE0D6]">
         <span className="inline-flex items-center gap-1.5">
           <Clock className="w-3.5 h-3.5 text-[#F2D18A]" />
-          {formatTimeAgo(cur?.updated_at)}
+          {formatTimeAgo(cur?.updated_at)} ({timezone})
         </span>
         <span className="inline-flex items-center gap-1.5">
           <UserCheck className="w-3.5 h-3.5 text-[#F2D18A]" />
@@ -89,7 +169,7 @@ export function LiveCurrentHouseCard({
 
       {/* Primary Action Buttons */}
       <div className="mt-5 flex flex-col sm:flex-row gap-2.5">
-        {dirUrl && (
+        {dirUrl && !isCancelled && (
           <a
             href={dirUrl}
             target="_blank"
@@ -112,7 +192,7 @@ export function LiveCurrentHouseCard({
 
       {!compact && (
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          {viewUrl && (
+          {viewUrl && !isCancelled && (
             <a
               href={viewUrl}
               target="_blank"
@@ -133,6 +213,14 @@ export function LiveCurrentHouseCard({
               View Full Map
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleWhatsAppShare}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#25D366]/90 hover:bg-[#25D366] text-xs font-bold text-[#072613] cursor-pointer"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            Share on WhatsApp
+          </button>
           {onNeedPickup && (
             <button
               type="button"

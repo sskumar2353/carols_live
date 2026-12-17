@@ -22,7 +22,7 @@ export function AppShell({
   onNavigate,
   snapshot,
   user,
-  wsConnected,
+  connectionState = 'connecting',
   onNeedPickup,
   onViewLocation,
   onLogout,
@@ -55,9 +55,35 @@ export function AppShell({
   const nextSchedule = snapshot?.todaySchedules?.find((s) => s.status === 'Scheduled') || null;
   const pinnedAnnouncements = (snapshot?.announcements || []).slice(0, 2);
   const pendingPickups = (snapshot?.pickupRequests || [])
-    .filter((p) => p.status === 'pending')
+    .filter((p) => ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'pending'].includes(p.status))
     .slice(0, 2);
   const recentLogs = (snapshot?.activityLogs || []).slice(0, 5);
+  const lastUpdatedLabel = snapshot?.currentLocation?.updated_at
+    ? formatClock(snapshot.currentLocation.updated_at, snapshot?.timezone)
+    : '';
+  const connBadgeMap = {
+    connected: {
+      cls: 'bg-[#175737] text-[#B8F7D4] border-[#349363]',
+      dot: 'bg-[#4ADE80] animate-pulse',
+      label: 'Connected'
+    },
+    connecting: {
+      cls: 'bg-[#3C2D12] text-[#F6D57A] border-[#D4A438]/40',
+      dot: 'bg-[#F6D57A] animate-pulse',
+      label: 'Connecting...'
+    },
+    reconnecting: {
+      cls: 'bg-[#3C2D12] text-[#F6D57A] border-[#D4A438]/40',
+      dot: 'bg-amber-400 animate-pulse',
+      label: 'Reconnecting...'
+    },
+    offline: {
+      cls: 'bg-[#5A1A1A] text-[#FFD4D4] border-[#F87171]/50',
+      dot: 'bg-[#F87171]',
+      label: 'Offline'
+    }
+  };
+  const connUi = connBadgeMap[connectionState] || connBadgeMap.connecting;
 
   return (
     <div className="min-h-screen flex flex-col relative">
@@ -84,25 +110,18 @@ export function AppShell({
                   {snapshot?.settings?.churchName || "The Potter's Church"}
                 </p>
                 <h1 className="font-display text-base sm:text-lg font-bold text-white leading-tight">
-                  {snapshot?.settings?.groupName || 'Christmas Carols Live'}
+                  {snapshot?.settings?.carolGroupName || snapshot?.settings?.groupName || 'Christmas Carols Live'}
                 </h1>
               </div>
             </button>
 
             <div className="flex items-center gap-2">
               <span
-                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${
-                  wsConnected
-                    ? 'bg-[#175737] text-[#B8F7D4] border-[#349363]'
-                    : 'bg-[#3C2D12] text-[#F6D57A] border-[#D4A438]/40'
-                }`}
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${connUi.cls}`}
+                title={lastUpdatedLabel ? `Last updated ${lastUpdatedLabel}` : 'Realtime sync status'}
               >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    wsConnected ? 'bg-[#4ADE80] animate-pulse' : 'bg-[#F6D57A]'
-                  }`}
-                />
-                {wsConnected ? 'Live Sync' : 'Syncing'}
+                <span className={`w-2 h-2 rounded-full ${connUi.dot}`} />
+                {connUi.label}
               </span>
 
               <button
@@ -354,7 +373,7 @@ export function AppShell({
                     <span className="font-bold text-[#B91C1C]">{p.people_count} ppl</span>
                   </div>
                   <p className="text-[#4C5B53] mt-1">{p.message}</p>
-                  {p.has_location && (
+                  {p.has_location && typeof p.latitude === 'number' && (
                     <button
                       type="button"
                       onClick={() =>
@@ -386,7 +405,9 @@ export function AppShell({
                     {formatClock(log.created_at)}
                   </span>
                   <div className="min-w-0">
-                    <p className="font-semibold text-[#17211C] truncate">{log.house_name}</p>
+                    <p className="font-semibold text-[#17211C] truncate">
+                      {log.houseName || log.house_name}
+                    </p>
                     <p className="text-[#4C5B53] truncate">{log.action}</p>
                   </div>
                 </div>

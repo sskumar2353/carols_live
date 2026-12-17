@@ -19,13 +19,21 @@ import {
 } from './pages/PublicPages';
 import { CoordinatorDashboardPage } from './pages/CoordinatorDashboardPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
-import { apiFetch, connectRealtime, getStoredToken, setStoredToken } from './lib/api';
+import {
+  apiFetch,
+  cacheSnapshot,
+  clearStoredAuth,
+  connectRealtime,
+  getCachedSnapshot,
+  getStoredRefreshToken,
+  getStoredToken
+} from './lib/api';
 
 export default function App() {
-  const [snapshot, setSnapshot] = useState(null);
+  const [snapshot, setSnapshot] = useState(() => getCachedSnapshot());
   const [user, setUser] = useState(null);
   const [activeTab, setActiveTab] = useState('home');
-  const [wsConnected, setWsConnected] = useState(false);
+  const [connectionState, setConnectionState] = useState('connecting');
   const [focusPoint, setFocusPoint] = useState(null);
 
   // Modals
@@ -40,9 +48,12 @@ export default function App() {
     async function boot() {
       try {
         const stateRes = await apiFetch('/api/carols/state');
-        if (active) setSnapshot(stateRes);
+        if (active) {
+          setSnapshot(stateRes);
+          cacheSnapshot(stateRes);
+        }
       } catch {
-        // Ignore initial error; realtime will retry
+        // Fallback to cached snapshot if available while offline
       }
 
       if (getStoredToken()) {
@@ -50,7 +61,7 @@ export default function App() {
           const meRes = await apiFetch('/api/auth/me');
           if (active) setUser(meRes.user);
         } catch {
-          setStoredToken('');
+          clearStoredAuth();
           if (active) setUser(null);
         }
       }
@@ -62,8 +73,8 @@ export default function App() {
       (nextSnapshot) => {
         if (active) setSnapshot(nextSnapshot);
       },
-      (connected) => {
-        if (active) setWsConnected(connected);
+      (status) => {
+        if (active) setConnectionState(status);
       }
     );
 
@@ -107,7 +118,16 @@ export default function App() {
   }
 
   async function handleLogout() {
-    setStoredToken('');
+    const refreshToken = getStoredRefreshToken();
+    try {
+      await apiFetch('/api/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({ refreshToken })
+      });
+    } catch {
+      // Clear client session even if network is offline
+    }
+    clearStoredAuth();
     setUser(null);
     if (activeTab === 'coordinator' || activeTab === 'admin') {
       setActiveTab('home');
@@ -115,6 +135,7 @@ export default function App() {
     try {
       const fresh = await apiFetch('/api/carols/state');
       setSnapshot(fresh);
+      cacheSnapshot(fresh);
     } catch {
       // Non-blocking
     }
@@ -139,7 +160,7 @@ export default function App() {
       onNavigate={handleNavigate}
       snapshot={snapshot}
       user={user}
-      wsConnected={wsConnected}
+      connectionState={connectionState}
       onNeedPickup={() => setPickupOpen(true)}
       onViewLocation={handleViewLocation}
       onLogout={handleLogout}
@@ -148,6 +169,7 @@ export default function App() {
         <HomePage
           snapshot={snapshot}
           user={user}
+          connectionState={connectionState}
           onNavigate={handleNavigate}
           onJoinCarols={handleJoinCarols}
           onNeedPickup={() => setPickupOpen(true)}
@@ -160,6 +182,7 @@ export default function App() {
       {activeTab === 'current' && (
         <CurrentLocationPage
           snapshot={snapshot}
+          connectionState={connectionState}
           onJoinCarols={handleJoinCarols}
           onNavigate={handleNavigate}
           onNeedPickup={() => setPickupOpen(true)}

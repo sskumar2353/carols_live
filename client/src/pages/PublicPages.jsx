@@ -24,7 +24,13 @@ import { SectionHeader } from '../components/ui/Primitives';
 import { apiFetch, setStoredToken } from '../lib/api';
 import { formatTimeAgo } from '../lib/maps';
 
-export function CurrentLocationPage({ snapshot, onJoinCarols, onNavigate, onNeedPickup }) {
+export function CurrentLocationPage({
+  snapshot,
+  connectionState = 'connected',
+  onJoinCarols,
+  onNavigate,
+  onNeedPickup
+}) {
   return (
     <div className="space-y-5">
       <SectionHeader
@@ -33,6 +39,7 @@ export function CurrentLocationPage({ snapshot, onJoinCarols, onNavigate, onNeed
       />
       <LiveCurrentHouseCard
         snapshot={snapshot}
+        connectionState={connectionState}
         onJoinCarols={onJoinCarols}
         onOpenMap={() => onNavigate('map')}
         onNeedPickup={onNeedPickup}
@@ -348,10 +355,7 @@ export function ProfilePage({ user, onAuthenticated, onLogout, onNavigate }) {
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setStoredToken('');
-                  onLogout?.();
-                }}
+                onClick={() => onLogout?.()}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-xs font-bold text-[#B8322E] cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" /> Sign Out

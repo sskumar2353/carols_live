@@ -25,6 +25,7 @@ import { formatClock, formatDisplayDate } from '../lib/maps';
 export function HomePage({
   snapshot,
   user,
+  connectionState = 'connected',
   onNavigate,
   onJoinCarols,
   onNeedPickup,
@@ -137,8 +138,14 @@ export function HomePage({
       )}
 
       {/* 4. LIVE CURRENT HOUSE CARD */}
+      {connectionState === 'offline' && (
+        <div className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-900">
+          Offline mode: showing the last known carol location. Live updates will resume once reconnected.
+        </div>
+      )}
       <LiveCurrentHouseCard
         snapshot={snapshot}
+        connectionState={connectionState}
         onJoinCarols={onJoinCarols}
         onOpenMap={() => onNavigate('map')}
         onNeedPickup={onNeedPickup}
@@ -291,9 +298,11 @@ export function HomePage({
                   {formatClock(log.created_at)}
                 </span>
                 <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#17211C]">{log.house_name}</p>
+                  <p className="text-sm font-bold text-[#17211C]">
+                    {log.houseName || log.house_name}
+                  </p>
                   <p className="text-xs text-[#4C5B53]">
-                    {log.action} &bull; {log.coordinator_name}
+                    {log.action} &bull; {log.coordinatorName || log.coordinator_name}
                   </p>
                 </div>
               </div>

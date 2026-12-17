@@ -1,18 +1,30 @@
 {
   "name": "christmas-carols-coordinator",
-  "version": "2.0.0",
-  "description": "Live house-to-house Christmas Carol coordination dashboard with RBAC, real-time WebSockets, map navigation, schedules, community feed, and pickup requests",
+  "version": "3.0.0",
+  "description": "Production-ready MySQL-backed live house-to-house Christmas Carol coordination dashboard with JWT RBAC, WebSocket/SSE realtime, map navigation, schedules, community moderation, and pickup coordination",
   "main": "server/index.js",
   "scripts": {
     "dev:server": "node --watch server/index.js",
     "dev:client": "vite",
     "build": "vite build",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "db:migrate": "node scripts/migrate.js",
+    "db:seed": "node scripts/migrate.js --seed",
+    "db:bootstrap-admin": "node scripts/bootstrap-admin.js",
+    "db:migrate-json": "node scripts/migrate-json-to-mysql.js",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
-    "ws": "^8.18.0"
+    "express-rate-limit": "^8.3.1",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.3",
+    "mysql2": "^3.20.0",
+    "ws": "^8.18.0",
+    "zod": "^4.3.6"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

@@ -20,7 +20,7 @@ export function AuthPanels({ initialMode = 'login', onAuthenticated }) {
         method: 'POST',
         body: JSON.stringify({ name, mobile })
       });
-      setStoredToken(res.token);
+      setStoredToken(res.token, res.refreshToken || '');
       onAuthenticated?.(res.user);
     } catch (err) {
       setError(err.message);
@@ -38,7 +38,7 @@ export function AuthPanels({ initialMode = 'login', onAuthenticated }) {
         method: 'POST',
         body: JSON.stringify({ mobile, passcode })
       });
-      setStoredToken(res.token);
+      setStoredToken(res.token, res.refreshToken || '');
       onAuthenticated?.(res.user);
     } catch (err) {
       if (err.data?.requiresPasscode) {

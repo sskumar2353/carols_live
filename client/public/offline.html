@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Offline — Christmas Carols Live</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #FAF7F2;
+        color: #18211D;
+        display: flex;
+        min-height: 100vh;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .card {
+        max-width: 420px;
+        background: #FFFFFF;
+        border: 1px solid #E6DFD3;
+        border-radius: 20px;
+        padding: 28px;
+        text-align: center;
+        box-shadow: 0 12px 30px rgba(17, 68, 43, 0.08);
+      }
+      .badge {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 999px;
+        background: #FBEAE9;
+        color: #B8322E;
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+      }
+      h1 {
+        font-size: 22px;
+        margin: 14px 0 8px;
+        color: #103D27;
+      }
+      p {
+        font-size: 14px;
+        line-height: 1.5;
+        color: #4E5D56;
+      }
+      button {
+        margin-top: 18px;
+        background: #103D27;
+        color: #FFF;
+        border: none;
+        padding: 12px 20px;
+        border-radius: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <span class="badge">You are offline</span>
+      <h1>The Potter's Church — Carols Live</h1>
+      <p>
+        Live location updates require an internet connection. Reconnect to mobile data or Wi-Fi and tap Retry to load the latest carol house.
+      </p>
+      <button onclick="window.location.reload()">Retry Connection</button>
+    </div>
+  </body>
+</html>
