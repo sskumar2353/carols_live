@@ -1,11 +1,15 @@
 const express = require('express');
 const crypto = require('crypto');
 const {
+  REFRESH_COOKIE_NAME,
   createAccessToken,
   generateRefreshTokenPair,
   hashRefreshToken,
   hashPasscode,
   verifyPasscode,
+  parseCookies,
+  setRefreshTokenCookie,
+  clearRefreshTokenCookie,
   sanitizeUser,
   normalizeMobile,
   createOtpHook,
@@ -18,9 +22,29 @@ const { recordAudit } = require('../services/auditService');
 
 const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
+function enforceOriginForCookieAuth(req, config) {
+  const origin = req.get('origin');
+  const requestedWith = req.get('x-requested-with');
+  if (!origin) {
+    // Non-browser API/test clients may omit Origin, require custom header when using cookie CSRF guard in browsers
+    if (req.get('sec-fetch-site') === 'cross-site') {
+      throw new AppError(403, 'CSRF_BLOCKED', 'Cross-site cookie refresh is blocked.');
+    }
+    return;
+  }
+  const allowed = config.frontendUrl
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const localDevAllowed = !config.isProd && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+  if (!allowed.includes(origin) && !localDevAllowed && !requestedWith) {
+    throw new AppError(403, 'CSRF_ORIGIN_DENIED', 'Origin is not permitted for cookie authentication.');
+  }
+}
+
 function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
   const router = express.Router();
-  const otpHook = createOtpHook();
+  const otpHook = createOtpHook(config);
 
   async function issueSessionTokens(conn, user, req, existingFamilyId = null) {
     const accessToken = createAccessToken(user, config);
@@ -35,7 +59,7 @@ function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
       [user.id, tokenHash, familyId, ua, ip, config.auth.refreshTokenExpiresDays]
     );
 
-    return { token: accessToken, refreshToken };
+    return { accessToken, refreshToken };
   }
 
   // Simple Registration (Regular User ONLY: Name + Mobile)
@@ -51,10 +75,7 @@ function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
       }
 
       const result = await db.withTransaction(async (conn) => {
-        const [existing] = await conn.execute(
-          'SELECT id FROM users WHERE mobile = ? LIMIT 1',
-          [mobile]
-        );
+        const [existing] = await conn.execute('SELECT id FROM users WHERE mobile = ? LIMIT 1', [mobile]);
         if (existing.length) {
           throw new AppError(
             409,
@@ -95,21 +116,27 @@ function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
         };
 
         const tokens = await issueSessionTokens(conn, userObj, req);
-        await recordAudit(conn, {
-          actorId: newUserId,
-          action: 'USER_REGISTERED',
-          entityType: 'USER',
-          entityId: newUserId,
-          metadata: { role: 'USER' },
-          req
-        }, logger);
+        await recordAudit(
+          conn,
+          {
+            actorId: newUserId,
+            action: 'USER_REGISTERED',
+            entityType: 'USER',
+            entityId: newUserId,
+            metadata: { role: 'USER' },
+            req
+          },
+          logger
+        );
 
-        return { ...tokens, user: sanitizeUser(userObj) };
+        return { tokens, user: sanitizeUser(userObj) };
       });
 
+      setRefreshTokenCookie(res, result.tokens.refreshToken, config);
       res.status(201).json({
         success: true,
-        ...result,
+        token: result.tokens.accessToken,
+        user: result.user,
         otpMode: otpHook.provider
       });
     })
@@ -130,11 +157,7 @@ function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
 
       const found = await fetchUserByMobileWithRole(db, mobile);
       if (!found) {
-        throw new AppError(
-          404,
-          'ACCOUNT_NOT_FOUND',
-          'Mobile number not found. Please register first.'
-        );
+        throw new AppError(404, 'ACCOUNT_NOT_FOUND', 'Mobile number not found. Please register first.');
       }
 
       if (!found.is_active || found.status !== 'ACTIVE') {
@@ -146,7 +169,6 @@ function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
         );
       }
 
-      // Account lockout check for staff accounts
       if (found.locked_until && new Date(found.locked_until).getTime() > Date.now()) {
         logger?.security('Locked account login blocked', { requestId: req.requestId, userId: found.id });
         throw new AppError(
@@ -163,8 +185,7 @@ function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
             success: false,
             code: 'PASSCODE_REQUIRED',
             requiresPasscode: true,
-            role: found.roleCode.toLowerCase(),
-            message: 'Coordinator/Admin passcode is required.'
+            message: 'Passcode is required for this authorized account.'
           });
         }
 
@@ -179,14 +200,18 @@ function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
              WHERE id = ?`,
             [nextAttempts, lockNow ? 1 : 0, config.auth.lockoutMinutes, found.id]
           );
-          await recordAudit(db, {
-            actorId: found.id,
-            action: lockNow ? 'LOGIN_LOCKED' : 'LOGIN_FAILED',
-            entityType: 'USER',
-            entityId: found.id,
-            metadata: { attempts: nextAttempts },
-            req
-          }, logger);
+          await recordAudit(
+            db,
+            {
+              actorId: found.id,
+              action: lockNow ? 'LOGIN_LOCKED' : 'LOGIN_FAILED',
+              entityType: 'USER',
+              entityId: found.id,
+              metadata: { attempts: nextAttempts },
+              req
+            },
+            logger
+          );
 
           return res.status(401).json({
             success: false,
@@ -207,33 +232,45 @@ function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
           [found.id]
         );
         const pair = await issueSessionTokens(conn, found, req);
-        await recordAudit(conn, {
-          actorId: found.id,
-          action: 'USER_LOGIN',
-          entityType: 'USER',
-          entityId: found.id,
-          metadata: { role: found.roleCode },
-          req
-        }, logger);
+        await recordAudit(
+          conn,
+          {
+            actorId: found.id,
+            action: 'USER_LOGIN',
+            entityType: 'USER',
+            entityId: found.id,
+            metadata: { role: found.roleCode },
+            req
+          },
+          logger
+        );
         return pair;
       });
 
+      setRefreshTokenCookie(res, tokens.refreshToken, config);
       res.json({
         success: true,
-        ...tokens,
+        token: tokens.accessToken,
         user: sanitizeUser({ ...found, last_login_at: new Date() }),
         otpMode: otpHook.provider
       });
     })
   );
 
-  // Refresh Token Rotation
+  // Refresh Token Rotation via HttpOnly cookie
   router.post(
     '/refresh',
     authLimiter,
-    validateBody(schemas.refresh),
     asyncRoute(async (req, res) => {
-      const incomingHash = hashRefreshToken(req.validatedBody.refreshToken, config);
+      enforceOriginForCookieAuth(req, config);
+      const cookies = parseCookies(req.headers.cookie);
+      const rawRefresh = cookies[REFRESH_COOKIE_NAME] || '';
+      if (!rawRefresh || rawRefresh.length < 16) {
+        clearRefreshTokenCookie(res, config);
+        throw new AppError(401, 'REFRESH_TOKEN_MISSING', 'Refresh session missing. Please sign in again.');
+      }
+
+      const incomingHash = hashRefreshToken(rawRefresh, config);
 
       const sessionResult = await db.withTransaction(async (conn) => {
         const [rows] = await conn.execute(
@@ -246,47 +283,60 @@ function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
 
         const record = rows[0];
         if (record.revoked_at) {
-          // Possible token reuse: revoke entire token family
-          await conn.execute(
-            `UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP(3) WHERE family_id = ? AND revoked_at IS NULL`,
-            [record.family_id]
-          );
-          logger?.security('Refresh token reuse detected — family revoked', {
-            requestId: req.requestId,
-            userId: record.user_id,
-            familyId: record.family_id
-          });
-          throw new AppError(401, 'REFRESH_TOKEN_REVOKED', 'Session invalidated. Please sign in again.');
+          return { reused: true, familyId: record.family_id, userId: record.user_id };
         }
 
         if (new Date(record.expires_at).getTime() <= Date.now()) {
           throw new AppError(401, 'REFRESH_TOKEN_EXPIRED', 'Session expired. Please sign in again.');
         }
 
-        await conn.execute(
-          `UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP(3) WHERE id = ?`,
-          [record.id]
-        );
+        await conn.execute(`UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP(3) WHERE id = ?`, [
+          record.id
+        ]);
 
-        const user = await fetchUserByIdWithRole({ query: (s, p) => conn.execute(s, p).then((r) => r[0]) }, record.user_id);
+        const user = await fetchUserByIdWithRole(
+          { query: (s, p) => conn.execute(s, p).then((r) => r[0]) },
+          record.user_id
+        );
         if (!user || !user.is_active || user.status !== 'ACTIVE') {
           throw new AppError(403, 'ACCOUNT_INACTIVE', 'Account is deactivated.');
         }
 
-        const tokens = await issueSessionTokens(conn, user, req, record.family_id);
-        return { ...tokens, user: sanitizeUser(user) };
+        const pair = await issueSessionTokens(conn, user, req, record.family_id);
+        return { reused: false, pair, user: sanitizeUser(user) };
       });
 
-      res.json({ success: true, ...sessionResult });
+      if (sessionResult.reused) {
+        await db.query(
+          `UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP(3) WHERE family_id = ? AND revoked_at IS NULL`,
+          [sessionResult.familyId]
+        );
+        logger?.security('Refresh token reuse detected — family revoked', {
+          requestId: req.requestId,
+          userId: sessionResult.userId,
+          familyId: sessionResult.familyId
+        });
+        clearRefreshTokenCookie(res, config);
+        throw new AppError(401, 'REFRESH_TOKEN_REVOKED', 'Session invalidated. Please sign in again.');
+      }
+
+      setRefreshTokenCookie(res, sessionResult.pair.refreshToken, config);
+      res.json({
+        success: true,
+        token: sessionResult.pair.accessToken,
+        user: sessionResult.user
+      });
     })
   );
 
-  // Secure Logout (revokes current refresh token or all tokens if requested)
+  // Secure Logout (revokes HttpOnly refresh cookie token)
   router.post(
     '/logout',
-    validateBody(schemas.logout),
     asyncRoute(async (req, res) => {
-      const rawToken = req.validatedBody.refreshToken;
+      enforceOriginForCookieAuth(req, config);
+      const cookies = parseCookies(req.headers.cookie);
+      const rawToken = cookies[REFRESH_COOKIE_NAME] || '';
+
       if (rawToken) {
         const tokenHash = hashRefreshToken(rawToken, config);
         await db.query(
@@ -301,15 +351,20 @@ function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
       }
 
       if (req.user) {
-        await recordAudit(db, {
-          actorId: req.user.id,
-          action: 'USER_LOGOUT',
-          entityType: 'USER',
-          entityId: req.user.id,
-          req
-        }, logger);
+        await recordAudit(
+          db,
+          {
+            actorId: req.user.id,
+            action: 'USER_LOGOUT',
+            entityType: 'USER',
+            entityId: req.user.id,
+            req
+          },
+          logger
+        );
       }
 
+      clearRefreshTokenCookie(res, config);
       res.json({ success: true, message: 'Signed out cleanly.' });
     })
   );
@@ -336,24 +391,50 @@ function createAuthRouter({ db, config, logger, requireAuth, authLimiter }) {
           'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP(3) WHERE user_id = ? AND revoked_at IS NULL',
           [req.user.id]
         );
-        await recordAudit(conn, {
-          actorId: req.user.id,
-          action: 'PASSCODE_CHANGED',
-          entityType: 'USER',
-          entityId: req.user.id,
-          req
-        }, logger);
+        await recordAudit(
+          conn,
+          {
+            actorId: req.user.id,
+            action: 'PASSCODE_CHANGED',
+            entityType: 'USER',
+            entityId: req.user.id,
+            req
+          },
+          logger
+        );
       });
-      res.json({ success: true, message: 'Passcode updated. Please sign in again on other devices.' });
+      clearRefreshTokenCookie(res, config);
+      res.json({ success: true, message: 'Passcode updated. Please sign in again on all devices.' });
     })
   );
 
-  // Future OTP hook endpoint
-  router.post('/otp/request', authLimiter, asyncRoute(async (req, res) => {
-    const mobile = normalizeMobile(req.body && req.body.mobile);
-    const result = await otpHook.requestOtp(mobile);
-    res.json({ success: true, ...result });
-  }));
+  // Fail-closed OTP verification endpoints (require configured SMS provider)
+  router.post(
+    '/otp/request',
+    authLimiter,
+    asyncRoute(async (req, res) => {
+      const mobile = normalizeMobile(req.body && req.body.mobile);
+      if (!mobile || mobile.length < 7 || mobile.length > 15) {
+        throw new AppError(400, 'INVALID_MOBILE', 'Please enter a valid mobile number.');
+      }
+      const result = await otpHook.requestOtp(mobile);
+      res.json({ success: true, ...result });
+    })
+  );
+
+  router.post(
+    '/otp/verify',
+    authLimiter,
+    asyncRoute(async (req, res) => {
+      const mobile = normalizeMobile(req.body && req.body.mobile);
+      const code = String((req.body && req.body.code) || '').trim();
+      if (!mobile || !code) {
+        throw new AppError(400, 'OTP_FIELDS_REQUIRED', 'Mobile number and verification code are required.');
+      }
+      const result = await otpHook.verifyOtp(mobile, code);
+      res.json({ success: true, ...result });
+    })
+  );
 
   router.get('/me', requireAuth, (req, res) => {
     res.json({ success: true, user: sanitizeUser(req.user) });

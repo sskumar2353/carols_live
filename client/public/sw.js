@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tpc-carols-static-v1';
+const CACHE_NAME = 'tpc-carols-static-v2';
 const STATIC_ASSETS = [
   '/',
   '/offline.html',
@@ -6,6 +6,12 @@ const STATIC_ASSETS = [
   '/tpc-logo.png',
   '/carols-banner.jpg'
 ];
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

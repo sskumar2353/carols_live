@@ -139,7 +139,7 @@ function createCommunityRouter({ db, config, logger, broadcastState, requireAuth
     })
   );
 
-  // Pickup Request: Submit explicit opt-in pickup request
+  // Pickup Request: Submit explicit opt-in pickup request (with duplicate/idempotency protection)
   router.post(
     '/pickups',
     writeLimiter,
@@ -148,8 +148,24 @@ function createCommunityRouter({ db, config, logger, broadcastState, requireAuth
     asyncRoute(async (req, res) => {
       const { message, people_count, latitude, longitude, alsoPostToFeed } = req.validatedBody;
       const hasLocation = latitude !== null && latitude !== undefined && longitude !== null && longitude !== undefined;
+      const idempotencyKey = String(req.get('x-idempotency-key') || '').trim().slice(0, 128);
 
-      const pickupId = await db.withTransaction(async (conn) => {
+      const outcome = await db.withTransaction(async (conn) => {
+        if (idempotencyKey) {
+          const [dup] = await conn.execute(
+            `SELECT response_json FROM idempotency_keys
+             WHERE actor_id = ? AND endpoint = 'POST:/api/pickups' AND idempotency_key = ? AND expires_at > UTC_TIMESTAMP(3)
+             LIMIT 1`,
+            [req.user.id, idempotencyKey]
+          );
+          if (dup.length) {
+            const parsed = typeof dup[0].response_json === 'string'
+              ? JSON.parse(dup[0].response_json)
+              : dup[0].response_json;
+            return { pickupId: parsed.pickupId, replayed: true };
+          }
+        }
+
         const activeEvent = await getActiveEventRow(db);
         const [ins] = await conn.execute(
           `INSERT INTO pickup_requests (event_id, requested_by, people_count, message, latitude, longitude, has_location, status)
@@ -167,15 +183,12 @@ function createCommunityRouter({ db, config, logger, broadcastState, requireAuth
 
         if (alsoPostToFeed) {
           await conn.execute(
-            `INSERT INTO community_posts (event_id, user_id, message, latitude, longitude, has_location, is_pickup_tag, status)
-             VALUES (?, ?, ?, ?, ?, ?, 1, 'ACTIVE')`,
+            `INSERT INTO community_posts (event_id, user_id, message, has_location, is_pickup_tag, status)
+             VALUES (?, ?, ?, 0, 1, 'ACTIVE')`,
             [
               activeEvent?.id || null,
               req.user.id,
-              `Need pickup (${people_count} ${people_count === 1 ? 'person' : 'people'}): ${message}`,
-              hasLocation ? latitude : null,
-              hasLocation ? longitude : null,
-              hasLocation ? 1 : 0
+              `Need pickup (${people_count} ${people_count === 1 ? 'person' : 'people'}): ${message}`
             ]
           );
         }
@@ -189,12 +202,22 @@ function createCommunityRouter({ db, config, logger, broadcastState, requireAuth
           req
         }, logger);
 
-        return ins.insertId;
+        if (idempotencyKey) {
+          await conn.execute(
+            `INSERT INTO idempotency_keys (actor_id, endpoint, idempotency_key, response_status, response_json, expires_at)
+             VALUES (?, 'POST:/api/pickups', ?, 201, ?, DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 10 MINUTE))`,
+            [req.user.id, idempotencyKey, JSON.stringify({ pickupId: ins.insertId })]
+          );
+        }
+
+        return { pickupId: ins.insertId, replayed: false };
       });
 
-      await broadcastState();
+      if (!outcome.replayed) {
+        await broadcastState();
+      }
       const snapshot = await buildSnapshotForUser(db, req.user, config);
-      res.status(201).json({ success: true, pickupId, snapshot });
+      res.status(outcome.replayed ? 200 : 201).json({ success: true, pickupId: outcome.pickupId, snapshot });
     })
   );
 

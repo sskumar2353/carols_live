@@ -135,7 +135,7 @@ CREATE TABLE IF NOT EXISTS `carol_schedules` (
   `event_id` BIGINT UNSIGNED NOT NULL,
   `house_id` BIGINT UNSIGNED NOT NULL,
   `scheduled_date` DATE NOT NULL,
-  `planned_start_time` VARCHAR(32) NOT NULL,
+  `planned_start_time` TIME NOT NULL,
   `sequence_number` INT UNSIGNED NOT NULL DEFAULT 1,
   `status` ENUM('SCHEDULED', 'CURRENT', 'COMPLETED', 'SKIPPED', 'RESCHEDULED') NOT NULL DEFAULT 'SCHEDULED',
   `active_event_guard` BIGINT UNSIGNED GENERATED ALWAYS AS (
@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS `carol_schedules` (
   KEY `idx_schedules_date` (`scheduled_date`),
   KEY `idx_schedules_status` (`status`),
   KEY `idx_schedules_event_date_seq` (`event_id`, `scheduled_date`, `sequence_number`),
-  CONSTRAINT `fk_schedules_event` FOREIGN KEY (`event_id`) REFERENCES `carol_events` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_schedules_event` FOREIGN KEY (`event_id`) REFERENCES `carol_events` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_schedules_house` FOREIGN KEY (`house_id`) REFERENCES `houses` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT `fk_schedules_completed_by` FOREIGN KEY (`completed_by`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
   CONSTRAINT `fk_schedules_skipped_by` FOREIGN KEY (`skipped_by`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,

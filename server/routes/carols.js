@@ -8,6 +8,7 @@ const {
   buildSnapshotForUser
 } = require('../services/snapshotService');
 const { recordActivity, recordAudit } = require('../services/auditService');
+const { parsePlannedTimeToMysqlTime } = require('../utils/time');
 
 const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -207,10 +208,15 @@ function createCarolsRouter({ db, config, logger, carolsService, broadcastState,
         );
         const seq = sequence || Number(maxRows[0]?.maxSeq || 0) + 1;
 
+        const mysqlTime = parsePlannedTimeToMysqlTime(planned_time);
+        if (!mysqlTime) {
+          throw new AppError(400, 'INVALID_TIME', 'Invalid planned time format.');
+        }
+
         const [ins] = await conn.execute(
           `INSERT INTO carol_schedules (event_id, house_id, scheduled_date, planned_start_time, sequence_number, status)
            VALUES (?, ?, ?, ?, ?, 'SCHEDULED')`,
-          [event.id, house_id, date, planned_time, seq]
+          [event.id, house_id, date, mysqlTime, seq]
         );
 
         await recordActivity(conn, {

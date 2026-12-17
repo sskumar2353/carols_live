@@ -7,6 +7,7 @@ const {
   getActiveEventRow
 } = require('../services/snapshotService');
 const { recordActivity, recordAudit } = require('../services/auditService');
+const { parsePlannedTimeToMysqlTime } = require('../utils/time');
 
 const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -283,7 +284,7 @@ function createAdminRouter({ db, config, logger, carolsService, broadcastState, 
 
   router.put(
     '/houses/:id',
-    validateBody(schemas.house.partial()),
+    validateBody(schemas.houseUpdate),
     asyncRoute(async (req, res) => {
       const houseId = parsePositiveId(req.params.id, 'house ID');
       const v = req.validatedBody;
@@ -387,21 +388,62 @@ function createAdminRouter({ db, config, logger, carolsService, broadcastState, 
     })
   );
 
+  // Restore soft-deleted house
+  router.post(
+    '/houses/:id/restore',
+    asyncRoute(async (req, res) => {
+      const houseId = parsePositiveId(req.params.id, 'house ID');
+
+      await db.withTransaction(async (conn) => {
+        const [upd] = await conn.execute(
+          `UPDATE houses SET status = 'ACTIVE', deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL`,
+          [houseId]
+        );
+        if (upd.affectedRows === 0) {
+          throw new AppError(404, 'ARCHIVED_HOUSE_NOT_FOUND', 'Archived house not found.');
+        }
+
+        await recordAudit(
+          conn,
+          {
+            actorId: req.user.id,
+            action: 'HOUSE_RESTORED',
+            entityType: 'HOUSE',
+            entityId: houseId,
+            req
+          },
+          logger
+        );
+      });
+
+      await broadcastState();
+      const snapshot = await buildAdminSnapshot(db, req.user, config);
+      res.json({ success: true, snapshot });
+    })
+  );
+
   // Schedule CRUD & Reorder
   router.post(
     '/schedules',
     validateBody(schemas.scheduleCreate),
     asyncRoute(async (req, res) => {
       const { event_id, house_id, date, planned_time, sequence } = req.validatedBody;
+      const mysqlTime = parsePlannedTimeToMysqlTime(planned_time);
+      if (!mysqlTime) {
+        throw new AppError(400, 'INVALID_TIME', 'Invalid planned time format.');
+      }
 
       await db.withTransaction(async (conn) => {
         const event = await carolsService.resolveEventId(conn, event_id || null);
+        if (event.status === 'CANCELLED') {
+          throw new AppError(409, 'EVENT_CANCELLED', 'Cannot schedule houses on a cancelled event.');
+        }
         const [hRows] = await conn.execute(
-          'SELECT id, name FROM houses WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+          "SELECT id, name FROM houses WHERE id = ? AND deleted_at IS NULL AND status = 'ACTIVE' LIMIT 1",
           [house_id]
         );
         if (!hRows.length) {
-          throw new AppError(404, 'HOUSE_NOT_FOUND', 'House not found.');
+          throw new AppError(404, 'HOUSE_NOT_FOUND', 'Active house not found.');
         }
 
         const [maxRows] = await conn.execute(
@@ -414,17 +456,21 @@ function createAdminRouter({ db, config, logger, carolsService, broadcastState, 
         const [ins] = await conn.execute(
           `INSERT INTO carol_schedules (event_id, house_id, scheduled_date, planned_start_time, sequence_number, status)
            VALUES (?, ?, ?, ?, ?, 'SCHEDULED')`,
-          [event.id, house_id, date, planned_time, seq]
+          [event.id, house_id, date, mysqlTime, seq]
         );
 
-        await recordAudit(conn, {
-          actorId: req.user.id,
-          action: 'SCHEDULE_CREATED',
-          entityType: 'SCHEDULE',
-          entityId: ins.insertId,
-          metadata: { house_id, date, planned_time, seq },
-          req
-        }, logger);
+        await recordAudit(
+          conn,
+          {
+            actorId: req.user.id,
+            action: 'SCHEDULE_CREATED',
+            entityType: 'SCHEDULE',
+            entityId: ins.insertId,
+            metadata: { house_id, date, planned_time: mysqlTime, seq },
+            req
+          },
+          logger
+        );
       });
 
       await broadcastState();
@@ -489,6 +535,7 @@ function createAdminRouter({ db, config, logger, carolsService, broadcastState, 
         }
 
         const nextStatus = v.status || sch.status;
+        const nextMysqlTime = v.planned_time ? parsePlannedTimeToMysqlTime(v.planned_time) : null;
         await conn.execute(
           `UPDATE carol_schedules
            SET scheduled_date = COALESCE(?, scheduled_date),
@@ -497,7 +544,7 @@ function createAdminRouter({ db, config, logger, carolsService, broadcastState, 
                status = ?,
                completed_at = CASE WHEN ? = 'COMPLETED' AND completed_at IS NULL THEN UTC_TIMESTAMP(3) ELSE completed_at END
            WHERE id = ?`,
-          [v.date || null, v.planned_time || null, v.sequence || null, nextStatus, nextStatus, scheduleId]
+          [v.date || null, nextMysqlTime, v.sequence || null, nextStatus, nextStatus, scheduleId]
         );
 
         await recordAudit(conn, {

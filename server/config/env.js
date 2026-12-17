@@ -22,7 +22,7 @@ function loadConfig(env = process.env) {
   const nodeEnv = env.NODE_ENV || 'development';
   const isProd = nodeEnv === 'production';
 
-  const jwtSecret = (env.JWT_SECRET || env.AUTH_SECRET || '').trim();
+  const jwtSecret = (env.JWT_SECRET || '').trim();
   const refreshSecret = (env.REFRESH_TOKEN_SECRET || '').trim();
 
   if (isProd) {
@@ -77,6 +77,10 @@ function loadConfig(env = process.env) {
       pickupDays: Math.max(1, Number(env.PICKUP_RETENTION_DAYS) || 30),
       expiredAnnouncementDays: Math.max(1, Number(env.EXPIRED_ANNOUNCEMENT_DAYS) || 14),
       refreshTokenDays: Math.max(1, Number(env.REFRESH_TOKEN_CLEANUP_DAYS) || 30)
+    },
+    otp: {
+      providerUrl: (env.OTP_PROVIDER_URL || '').trim(),
+      apiKey: (env.OTP_PROVIDER_API_KEY || '').trim()
     }
   };
 }

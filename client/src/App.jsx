@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/layout/AppShell';
 import { JoinCarolsModal } from './components/carols/JoinCarolsModal';
 import { PickupRequestModal } from './components/community/PickupRequestModal';
@@ -25,13 +25,13 @@ import {
   clearStoredAuth,
   connectRealtime,
   getCachedSnapshot,
-  getStoredRefreshToken,
   getStoredToken
 } from './lib/api';
 
 export default function App() {
   const [snapshot, setSnapshot] = useState(() => getCachedSnapshot());
   const [user, setUser] = useState(null);
+  const userRef = useRef(null);
   const [activeTab, setActiveTab] = useState('home');
   const [connectionState, setConnectionState] = useState('connecting');
   const [focusPoint, setFocusPoint] = useState(null);
@@ -43,9 +43,25 @@ export default function App() {
   const [authModalMode, setAuthModalMode] = useState(null); // null | 'login' | 'register'
 
   useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
     let active = true;
 
     async function boot() {
+      let currentUser = null;
+      if (getStoredToken()) {
+        try {
+          const meRes = await apiFetch('/api/auth/me');
+          currentUser = meRes.user;
+          if (active) setUser(currentUser);
+        } catch {
+          clearStoredAuth();
+          if (active) setUser(null);
+        }
+      }
+
       try {
         const stateRes = await apiFetch('/api/carols/state');
         if (active) {
@@ -53,25 +69,30 @@ export default function App() {
           cacheSnapshot(stateRes);
         }
       } catch {
-        // Fallback to cached snapshot if available while offline
-      }
-
-      if (getStoredToken()) {
-        try {
-          const meRes = await apiFetch('/api/auth/me');
-          if (active) setUser(meRes.user);
-        } catch {
-          clearStoredAuth();
-          if (active) setUser(null);
-        }
+        // Fallback to cached snapshot if offline
       }
     }
 
     boot();
 
     const disconnect = connectRealtime(
-      (nextSnapshot) => {
-        if (active) setSnapshot(nextSnapshot);
+      async (nextSnapshot) => {
+        if (!active) return;
+        const curUser = userRef.current;
+        // Staff/authenticated users refresh their role-enriched snapshot if WS pushed a public broadcast
+        if (curUser && !nextSnapshot.coordinatorAccess && !nextSnapshot.adminAccess) {
+          try {
+            const enriched = await apiFetch('/api/carols/state');
+            if (active) {
+              setSnapshot(enriched);
+              cacheSnapshot(enriched);
+              return;
+            }
+          } catch {
+            // Fall back to incoming snapshot
+          }
+        }
+        setSnapshot(nextSnapshot);
       },
       (status) => {
         if (active) setConnectionState(status);
@@ -98,6 +119,7 @@ export default function App() {
 
   async function handleJoinCarols() {
     setJoinOpen(true);
+    if (connectionState === 'offline') return;
     try {
       const res = await apiFetch('/api/carols/join', { method: 'POST' });
       if (res.snapshot) setSnapshot(res.snapshot);
@@ -112,18 +134,15 @@ export default function App() {
     try {
       const fresh = await apiFetch('/api/carols/state');
       setSnapshot(fresh);
+      cacheSnapshot(fresh);
     } catch {
       // Non-blocking
     }
   }
 
   async function handleLogout() {
-    const refreshToken = getStoredRefreshToken();
     try {
-      await apiFetch('/api/auth/logout', {
-        method: 'POST',
-        body: JSON.stringify({ refreshToken })
-      });
+      await apiFetch('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) });
     } catch {
       // Clear client session even if network is offline
     }
@@ -213,6 +232,7 @@ export default function App() {
         <CommunityPage
           snapshot={snapshot}
           user={user}
+          connectionState={connectionState}
           onOpenPostModal={() => setPostOpen(true)}
           onNeedPickup={() => setPickupOpen(true)}
           onViewLocation={handleViewLocation}
@@ -224,6 +244,7 @@ export default function App() {
         <PickupsPage
           snapshot={snapshot}
           user={user}
+          connectionState={connectionState}
           onNeedPickup={() => setPickupOpen(true)}
           onViewLocation={handleViewLocation}
           onSnapshotUpdate={setSnapshot}
@@ -231,7 +252,12 @@ export default function App() {
       )}
 
       {activeTab === 'announcements' && (
-        <AnnouncementsPage snapshot={snapshot} user={user} onSnapshotUpdate={setSnapshot} />
+        <AnnouncementsPage
+          snapshot={snapshot}
+          user={user}
+          connectionState={connectionState}
+          onSnapshotUpdate={setSnapshot}
+        />
       )}
 
       {activeTab === 'profile' && (
@@ -247,6 +273,7 @@ export default function App() {
         <CoordinatorDashboardPage
           snapshot={snapshot}
           user={user}
+          connectionState={connectionState}
           onSnapshotUpdate={setSnapshot}
           onViewLocation={handleViewLocation}
           onNavigate={handleNavigate}
@@ -258,6 +285,7 @@ export default function App() {
         <AdminDashboardPage
           snapshot={snapshot}
           user={user}
+          connectionState={connectionState}
           onSnapshotUpdate={setSnapshot}
           onViewLocation={handleViewLocation}
           onNavigate={handleNavigate}
@@ -277,6 +305,7 @@ export default function App() {
         open={pickupOpen}
         onClose={() => setPickupOpen(false)}
         user={user}
+        connectionState={connectionState}
         onOpenAuth={(mode) => setAuthModalMode(mode)}
         onSuccess={setSnapshot}
       />
@@ -285,6 +314,7 @@ export default function App() {
         open={postOpen}
         onClose={() => setPostOpen(false)}
         user={user}
+        connectionState={connectionState}
         onOpenAuth={(mode) => setAuthModalMode(mode)}
         onSuccess={setSnapshot}
       />

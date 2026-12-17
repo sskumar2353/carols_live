@@ -1,8 +1,9 @@
 const { AppError } = require('../utils/errors');
 const { recordActivity, recordAudit } = require('./auditService');
 const { getDateKeysInTimezone } = require('./snapshotService');
+const { parsePlannedTimeToMysqlTime } = require('../utils/time');
 
-async function resolveEventId(conn, explicitEventId = null) {
+async function resolveEventId(conn, explicitEventId = null, timezone = 'Asia/Kolkata') {
   if (explicitEventId) {
     const [rows] = await conn.execute('SELECT * FROM carol_events WHERE id = ? FOR UPDATE', [
       Number(explicitEventId)
@@ -12,20 +13,18 @@ async function resolveEventId(conn, explicitEventId = null) {
     }
     return rows[0];
   }
+  const { today } = getDateKeysInTimezone(timezone);
   const [rows] = await conn.execute(
     `SELECT * FROM carol_events
      ORDER BY
-       CASE status
-         WHEN 'LIVE' THEN 1
-         WHEN 'PAUSED' THEN 2
-         WHEN 'UPCOMING' THEN 3
-         WHEN 'COMPLETED' THEN 4
-         ELSE 5
-       END ASC,
-       event_date DESC,
+       CASE status WHEN 'LIVE' THEN 1 WHEN 'PAUSED' THEN 2 ELSE 3 END ASC,
+       CASE WHEN event_date = ? THEN 1 WHEN event_date > ? THEN 2 ELSE 3 END ASC,
+       CASE WHEN event_date > ? THEN event_date ELSE NULL END ASC,
+       CASE WHEN event_date < ? THEN event_date ELSE NULL END DESC,
        id DESC
      LIMIT 1
-     FOR UPDATE`
+     FOR UPDATE`,
+    [today, today, today, today]
   );
   if (!rows.length) {
     throw new AppError(404, 'NO_ACTIVE_EVENT', 'No Carol Event configured.');
@@ -197,11 +196,15 @@ function createCarolsService({ db, config, logger }) {
                   [event.id, targetDate]
                 );
                 const nextSeq = Number(maxSeqRows[0]?.maxSeq || 0) + 1;
-                const planned = new Date().toLocaleTimeString('en-IN', {
-                  timeZone: event.timezone || config.timezone,
-                  hour: 'numeric',
-                  minute: '2-digit'
-                });
+                const planned =
+                  parsePlannedTimeToMysqlTime(
+                    new Date().toLocaleTimeString('en-US', {
+                      timeZone: event.timezone || config.timezone,
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false
+                    })
+                  ) || '19:00:00';
                 const [insSch] = await conn.execute(
                   `INSERT INTO carol_schedules (event_id, house_id, scheduled_date, planned_start_time, sequence_number, status)
                    VALUES (?, ?, ?, ?, ?, 'CURRENT')`,
@@ -594,12 +597,16 @@ function createCarolsService({ db, config, logger }) {
       }
 
       const wasCurrent = sch.status === 'CURRENT';
+      const mysqlTime = parsePlannedTimeToMysqlTime(newTime);
+      if (!mysqlTime) {
+        throw new AppError(400, 'INVALID_TIME', 'Invalid rescheduled time.');
+      }
       await conn.execute(
         `UPDATE carol_schedules
          SET scheduled_date = ?, planned_start_time = ?, status = 'RESCHEDULED',
              reschedule_reason = ?, rescheduled_by = ?, rescheduled_at = UTC_TIMESTAMP(3)
          WHERE id = ?`,
-        [newDate, newTime, reason, actor.id, sch.id]
+        [newDate, mysqlTime, reason, actor.id, sch.id]
       );
 
       if (wasCurrent) {

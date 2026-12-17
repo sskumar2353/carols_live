@@ -14,7 +14,7 @@ import {
   UserCheck,
   Users
 } from 'lucide-react';
-import { ConfirmModal, SectionHeader, StatusBadge } from '../components/ui/Primitives';
+import { ConfirmModal, Modal, SectionHeader, StatusBadge } from '../components/ui/Primitives';
 import { GlobalFeedList } from '../components/community/CreatePostModal';
 import { PickupRequestsPanel } from '../components/community/PickupRequestModal';
 import { apiFetch } from '../lib/api';
@@ -25,11 +25,13 @@ const SCHEDULE_STATUSES = ['SCHEDULED', 'CURRENT', 'COMPLETED', 'SKIPPED', 'RESC
 export function AdminDashboardPage({
   snapshot,
   user,
+  connectionState = 'connected',
   onSnapshotUpdate,
   onViewLocation,
   onNavigate,
   onLogout
 }) {
+  const isOffline = connectionState === 'offline';
   const [tab, setTab] = useState('users'); // users | houses | schedule | events | moderation | logs
   const [usersData, setUsersData] = useState({ users: [], coordinatorCount: 0, maxCoordinators: 5 });
   const [searchQ, setSearchQ] = useState('');
@@ -37,6 +39,8 @@ export function AdminDashboardPage({
   const [err, setErr] = useState('');
   const [confirmState, setConfirmState] = useState(null);
   const [busyConfirm, setBusyConfirm] = useState(false);
+  const [promoteModal, setPromoteModal] = useState(null);
+  const [promotePasscode, setPromotePasscode] = useState('');
 
   // Add Event form
   const [eventName, setEventName] = useState('');
@@ -144,21 +148,34 @@ export function AdminDashboardPage({
     }
   }
 
-  async function changeUserRole(u, nextRole) {
+  async function changeUserRole(u, nextRole, explicitPasscode = undefined) {
     setErr('');
-    let passcode;
-    if (nextRole === 'coordinator') {
-      passcode = window.prompt(`Assign a coordinator passcode for ${u.name}:`, 'carol5');
-      if (!passcode) return;
+    if (nextRole === 'coordinator' && explicitPasscode === undefined) {
+      setPromotePasscode('');
+      setPromoteModal(u);
+      return;
     }
     try {
       await apiFetch(`/api/admin/users/${u.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ role: nextRole, passcode })
+        body: JSON.stringify({ role: nextRole, passcode: explicitPasscode })
       });
+      setPromoteModal(null);
+      setPromotePasscode('');
       await loadUsers();
       const fresh = await apiFetch('/api/carols/state');
       onSnapshotUpdate?.(fresh);
+    } catch (e) {
+      setErr(e.message);
+    }
+  }
+
+  async function handleRestoreHouse(id) {
+    setErr('');
+    try {
+      const res = await apiFetch(`/api/admin/houses/${id}/restore`, { method: 'POST', body: JSON.stringify({}) });
+      setMsg('House restored to active directory.');
+      onSnapshotUpdate?.(res.snapshot);
     } catch (e) {
       setErr(e.message);
     }
@@ -654,6 +671,7 @@ export function AdminDashboardPage({
                   </button>
                   <button
                     type="button"
+                    disabled={isOffline}
                     onClick={() =>
                       setConfirmState({
                         title: `Archive House: ${h.name}?`,
@@ -663,7 +681,7 @@ export function AdminDashboardPage({
                         action: () => handleDeleteHouse(h.id)
                       })
                     }
-                    className="p-1.5 rounded-lg text-[#B8322E] hover:bg-[#FBEAE9] cursor-pointer"
+                    className="p-1.5 rounded-lg text-[#B8322E] hover:bg-[#FBEAE9] cursor-pointer disabled:opacity-50"
                     title="Archive house"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -672,6 +690,33 @@ export function AdminDashboardPage({
               </div>
             ))}
           </div>
+
+          {(snapshot?.archivedHouses || []).length > 0 && (
+            <div className="card-warm p-5 space-y-2.5">
+              <h3 className="font-display text-base font-bold text-[#4E5D56]">
+                Archived Houses ({snapshot.archivedHouses.length})
+              </h3>
+              {snapshot.archivedHouses.map((ah) => (
+                <div
+                  key={ah.id}
+                  className="p-3 rounded-xl bg-[#FAF7F2]/60 border border-[#E6DFD3] flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm text-[#18211D] truncate">{ah.name}</p>
+                    <p className="text-xs text-[#4E5D56] truncate">{ah.address}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isOffline}
+                    onClick={() => handleRestoreHouse(ah.id)}
+                    className="px-3 py-1.5 rounded-lg bg-[#0F3D2E] text-white text-xs font-bold cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    Restore
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -842,6 +887,42 @@ export function AdminDashboardPage({
               </div>
 
               <div className="flex flex-wrap gap-2 pt-1">
+                {snapshot.activeEvent.status === 'UPCOMING' && (
+                  <button
+                    type="button"
+                    disabled={isOffline}
+                    onClick={async () => {
+                      const res = await apiFetch(`/api/events/${snapshot.activeEvent.id}/start`, {
+                        method: 'POST',
+                        body: JSON.stringify({})
+                      });
+                      onSnapshotUpdate?.(res.snapshot);
+                      setMsg('Event started.');
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-[#0F3D2E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Start Event
+                  </button>
+                )}
+
+                {snapshot.activeEvent.status === 'LIVE' && (
+                  <button
+                    type="button"
+                    disabled={isOffline}
+                    onClick={async () => {
+                      const res = await apiFetch(`/api/events/${snapshot.activeEvent.id}/complete`, {
+                        method: 'POST',
+                        body: JSON.stringify({})
+                      });
+                      onSnapshotUpdate?.(res.snapshot);
+                      setMsg('Event marked completed.');
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-[#0F3D2E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Complete Event
+                  </button>
+                )}
+
                 {snapshot.activeEvent.status === 'PAUSED' ? (
                   <button
                     type="button"
@@ -1109,6 +1190,44 @@ export function AdminDashboardPage({
         danger={confirmState?.danger !== false}
         busy={busyConfirm}
       />
+
+      <Modal
+        open={Boolean(promoteModal)}
+        onClose={() => setPromoteModal(null)}
+        title={`Promote ${promoteModal?.name || ''} to Coordinator`}
+        subtitle="Set a unique passcode (minimum 6 characters) for this authorized coordinator"
+        maxWidth="max-w-md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (promoteModal) changeUserRole(promoteModal, 'coordinator', promotePasscode);
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="block text-xs font-bold uppercase text-[#4E5D56] mb-1">
+              Coordinator Passcode
+            </label>
+            <input
+              type="password"
+              minLength={6}
+              value={promotePasscode}
+              onChange={(e) => setPromotePasscode(e.target.value)}
+              placeholder="Enter secure passcode (6+ characters)"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm"
+              required
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={isOffline || promotePasscode.trim().length < 6}
+            className="w-full py-3 rounded-xl bg-[#0F3D2E] text-white font-bold text-sm cursor-pointer disabled:opacity-50"
+          >
+            Assign Coordinator Role
+          </button>
+        </form>
+      </Modal>
     </div>
   );
 }

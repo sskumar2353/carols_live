@@ -3,6 +3,8 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { AppError } = require('./utils/errors');
 
+const REFRESH_COOKIE_NAME = 'hc_refresh_token';
+
 async function hashPasscode(passcode) {
   return bcrypt.hash(String(passcode), 12);
 }
@@ -11,12 +13,11 @@ async function verifyPasscode(passcode, storedHash) {
   if (!storedHash || !passcode) return false;
   const rawHash = String(storedHash);
 
-  // Modern bcrypt hash ($2a$, $2b$, $2y$)
   if (rawHash.startsWith('$2')) {
     return bcrypt.compare(String(passcode), rawHash);
   }
 
-  // Backward-compatible legacy scrypt format (`salt:hexKey`) from JSON migration
+  // Legacy scrypt format (`salt:hexKey`) preserved for migrated JSON records
   const parts = rawHash.split(':');
   if (parts.length === 2) {
     const [salt, hexKey] = parts;
@@ -69,6 +70,42 @@ function generateRefreshTokenPair(config) {
   return { rawToken, tokenHash };
 }
 
+function parseCookies(cookieHeader) {
+  const out = {};
+  if (!cookieHeader || typeof cookieHeader !== 'string') return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function setRefreshTokenCookie(res, rawToken, config) {
+  res.cookie(REFRESH_COOKIE_NAME, rawToken, {
+    httpOnly: true,
+    secure: config.isProd,
+    sameSite: 'lax',
+    path: '/api/auth',
+    maxAge: config.auth.refreshTokenExpiresDays * 24 * 60 * 60 * 1000
+  });
+}
+
+function clearRefreshTokenCookie(res, config) {
+  res.clearCookie(REFRESH_COOKIE_NAME, {
+    httpOnly: true,
+    secure: config.isProd,
+    sameSite: 'lax',
+    path: '/api/auth'
+  });
+}
+
 function normalizeMobile(mobile) {
   return String(mobile || '').replace(/[^\d+]/g, '').trim();
 }
@@ -92,16 +129,61 @@ function sanitizeUser(user) {
 }
 
 /**
- * OTP Verification Hook (ready for SMS provider integration without changing auth contract)
+ * Fail-closed OTP verification adapter.
+ * Requires OTP_PROVIDER_URL and OTP_PROVIDER_API_KEY; never bypasses verification.
  */
-function createOtpHook() {
+function createOtpHook(config) {
+  const providerUrl = config?.otp?.providerUrl || '';
+  const apiKey = config?.otp?.apiKey || '';
+  const configured = Boolean(providerUrl && apiKey);
+
   return {
-    provider: 'mvp-direct',
-    otpEnabled: false,
-    async requestOtp(_mobile) {
-      return { sent: true, mode: 'mvp-skip' };
+    provider: configured ? 'sms-webhook' : 'unconfigured',
+    otpEnabled: configured,
+    async requestOtp(mobile) {
+      if (!configured) {
+        throw new AppError(
+          501,
+          'OTP_PROVIDER_NOT_CONFIGURED',
+          'OTP verification is not configured on this server. Configure OTP_PROVIDER_URL and OTP_PROVIDER_API_KEY.'
+        );
+      }
+      const resp = await fetch(`${providerUrl}/request`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({ mobile })
+      });
+      if (!resp.ok) {
+        throw new AppError(502, 'OTP_DELIVERY_FAILED', 'Unable to send OTP verification code.');
+      }
+      return { sent: true, mode: 'sms-webhook' };
     },
-    async verifyOtp(_mobile, _code) {
+    async verifyOtp(mobile, code) {
+      if (!configured) {
+        throw new AppError(
+          501,
+          'OTP_PROVIDER_NOT_CONFIGURED',
+          'OTP verification is not configured on this server.'
+        );
+      }
+      if (!code || String(code).trim().length < 4) {
+        throw new AppError(400, 'OTP_CODE_INVALID', 'Invalid verification code.');
+      }
+      const resp = await fetch(`${providerUrl}/verify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({ mobile, code: String(code).trim() })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.verified !== true) {
+        throw new AppError(401, 'OTP_VERIFICATION_FAILED', 'OTP verification failed.');
+      }
       return { verified: true };
     }
   };
@@ -229,12 +311,16 @@ function createAuthMiddleware(db, config, logger) {
 }
 
 module.exports = {
+  REFRESH_COOKIE_NAME,
   hashPasscode,
   verifyPasscode,
   createAccessToken,
   verifyAccessToken,
   hashRefreshToken,
   generateRefreshTokenPair,
+  parseCookies,
+  setRefreshTokenCookie,
+  clearRefreshTokenCookie,
   normalizeMobile,
   sanitizeUser,
   createOtpHook,

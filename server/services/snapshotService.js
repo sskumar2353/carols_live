@@ -1,3 +1,5 @@
+const { formatMysqlTime12h } = require('../utils/time');
+
 function getDateKeysInTimezone(timezone = 'Asia/Kolkata') {
   const fmt = new Intl.DateTimeFormat('en-CA', {
     timeZone: timezone,
@@ -50,24 +52,22 @@ function sanitizeHouseRow(row, includePrivate = false) {
   return base;
 }
 
-async function getActiveEventRow(db, eventId = null) {
+async function getActiveEventRow(db, eventId = null, timezone = 'Asia/Kolkata') {
   if (eventId) {
     const rows = await db.query('SELECT * FROM carol_events WHERE id = ? LIMIT 1', [Number(eventId)]);
     if (rows.length) return rows[0];
   }
+  const { today } = getDateKeysInTimezone(timezone);
   const rows = await db.query(
     `SELECT * FROM carol_events
      ORDER BY
-       CASE status
-         WHEN 'LIVE' THEN 1
-         WHEN 'PAUSED' THEN 2
-         WHEN 'UPCOMING' THEN 3
-         WHEN 'COMPLETED' THEN 4
-         ELSE 5
-       END ASC,
-       event_date DESC,
+       CASE status WHEN 'LIVE' THEN 1 WHEN 'PAUSED' THEN 2 ELSE 3 END ASC,
+       CASE WHEN event_date = ? THEN 1 WHEN event_date > ? THEN 2 ELSE 3 END ASC,
+       CASE WHEN event_date > ? THEN event_date ELSE NULL END ASC,
+       CASE WHEN event_date < ? THEN event_date ELSE NULL END DESC,
        id DESC
-     LIMIT 1`
+     LIMIT 1`,
+    [today, today, today, today]
   );
   return rows[0] || null;
 }
@@ -78,7 +78,7 @@ async function loadCoreState(db, config) {
   const timezone = settingsMap.get('timezone')?.setting_value || config.timezone || 'Asia/Kolkata';
   const { today, tomorrow } = getDateKeysInTimezone(timezone);
 
-  const eventRow = await getActiveEventRow(db);
+  const eventRow = await getActiveEventRow(db, null, timezone);
   const eventId = eventRow ? Number(eventRow.id) : null;
 
   const currentRows = eventId
@@ -217,7 +217,8 @@ function shapeSnapshot(core, { includePrivateHouse = false, currentUser = null }
     event_id: Number(row.event_id),
     house_id: Number(row.house_id),
     date: row.scheduled_date,
-    planned_time: row.planned_start_time,
+    planned_time: formatMysqlTime12h(row.planned_start_time),
+    planned_time_24h: String(row.planned_start_time || '').slice(0, 5),
     sequence: Number(row.sequence_number),
     status: toScheduleDisplayStatus(row.status),
     statusCode: row.status,
@@ -451,8 +452,9 @@ async function buildCoordinatorSnapshot(db, currentUser, config = {}) {
 
 async function buildAdminSnapshot(db, currentUser, config = {}) {
   const coordSnap = await buildCoordinatorSnapshot(db, currentUser, config);
-  const [eventsRows, reportRows, moderatedPostRows, auditRows] = await Promise.all([
+  const [eventsRows, archivedHousesRows, reportRows, moderatedPostRows, auditRows] = await Promise.all([
     db.query('SELECT * FROM carol_events ORDER BY event_date DESC, id DESC LIMIT 20'),
+    db.query("SELECT * FROM houses WHERE deleted_at IS NOT NULL OR status = 'ARCHIVED' ORDER BY updated_at DESC LIMIT 40"),
     db.query(
       `SELECT r.*, cp.message AS post_message, cp.status AS post_status,
               rep.name AS reporter_name, author.name AS author_name
@@ -483,6 +485,7 @@ async function buildAdminSnapshot(db, currentUser, config = {}) {
   return {
     ...coordSnap,
     adminAccess: true,
+    archivedHouses: archivedHousesRows.map((h) => sanitizeHouseRow(h, true)),
     events: eventsRows.map((e) => ({
       ...e,
       id: Number(e.id),

@@ -4,13 +4,14 @@ import { Modal, EmptyState, ConfirmModal } from '../ui/Primitives';
 import { apiFetch } from '../../lib/api';
 import { formatTimeAgo } from '../../lib/maps';
 
-export function CreatePostModal({ open, onClose, user, onOpenAuth, onSuccess }) {
+export function CreatePostModal({ open, onClose, user, connectionState = 'connected', onOpenAuth, onSuccess }) {
   const [message, setMessage] = useState('');
   const [coords, setCoords] = useState(null);
   const [isPickup, setIsPickup] = useState(false);
   const [gpsStatus, setGpsStatus] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const isOffline = connectionState === 'offline';
 
   function attachLocation() {
     if (!navigator.geolocation) {
@@ -119,10 +120,15 @@ export function CreatePostModal({ open, onClose, user, onOpenAuth, onSuccess }) 
           {gpsStatus && <p className="text-xs text-[#4E5D56]">{gpsStatus}</p>}
 
           {error && <p className="text-xs text-[#B8322E] font-semibold">{error}</p>}
+          {isOffline && (
+            <p className="text-xs text-amber-800 font-semibold">
+              You are offline. Reconnect to publish a post.
+            </p>
+          )}
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || isOffline}
             className="w-full py-3 rounded-xl bg-[#0F3D2E] hover:bg-[#175742] text-white font-bold text-sm cursor-pointer disabled:opacity-50"
           >
             {submitting ? 'Posting...' : 'Publish Public Post'}

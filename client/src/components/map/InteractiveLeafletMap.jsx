@@ -17,27 +17,41 @@ export function InteractiveLeafletMap({
   const layerGroupRef = useRef(null);
   const userMarkerRef = useRef(null);
   const [userCoords, setUserCoords] = useState(null);
+  const [gpsAccuracy, setGpsAccuracy] = useState(null);
   const [locError, setLocError] = useState('');
+  const [leafletMissing, setLeafletMissing] = useState(false);
+  const [tileErrorCount, setTileErrorCount] = useState(0);
 
   const curLat = currentLocation?.latitude;
   const curLng = currentLocation?.longitude;
   const curHouse = currentLocation?.house;
 
   useEffect(() => {
-    if (!containerRef.current || typeof window.L === 'undefined') return;
+    if (!containerRef.current) return;
+    if (typeof window.L === 'undefined') {
+      setLeafletMissing(true);
+      return;
+    }
     if (mapRef.current) return;
 
-    const initialLat = focusPoint?.lat ?? pickedCoords?.lat ?? curLat ?? 17.4985;
-    const initialLng = focusPoint?.lng ?? pickedCoords?.lng ?? curLng ?? 78.4079;
+    const initialLat = focusPoint?.lat ?? pickedCoords?.lat ?? curLat ?? 17.4892;
+    const initialLng = focusPoint?.lng ?? pickedCoords?.lng ?? curLng ?? 78.3929;
 
     const map = window.L.map(containerRef.current, {
       zoomControl: true
     }).setView([initialLat, initialLng], 15);
 
-    window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    const tileLayer = window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap'
-    }).addTo(map);
+    });
+    tileLayer.on('tileerror', () => {
+      setTileErrorCount((c) => c + 1);
+    });
+    tileLayer.on('tileload', () => {
+      setTileErrorCount(0);
+    });
+    tileLayer.addTo(map);
 
     layerGroupRef.current = window.L.layerGroup().addTo(map);
     mapRef.current = map;
@@ -158,6 +172,7 @@ export function InteractiveLeafletMap({
 
   function handleShowMyLocation() {
     setLocError('');
+    setGpsAccuracy(null);
     if (!navigator.geolocation) {
       setLocError('GPS is not supported on this browser.');
       return;
@@ -166,7 +181,9 @@ export function InteractiveLeafletMap({
       (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
+        const acc = Math.round(pos.coords.accuracy || 0);
         setUserCoords({ lat, lng });
+        setGpsAccuracy(acc);
 
         const map = mapRef.current;
         if (map && typeof window.L !== 'undefined') {
@@ -180,34 +197,76 @@ export function InteractiveLeafletMap({
               iconAnchor: [8, 8]
             });
             userMarkerRef.current = window.L.marker([lat, lng], { icon: uIcon })
-              .bindPopup('Your Current Location')
+              .bindPopup(`Your GPS Position (±${acc}m)`)
               .addTo(map);
           }
           map.setView([lat, lng], 15);
         }
       },
-      () => {
-        setLocError('Location permission denied. Enable GPS to view your position.');
+      (err) => {
+        if (err?.code === 1) {
+          setLocError('Location permission denied. Enable GPS to view your position.');
+        } else if (err?.code === 3) {
+          setLocError('GPS request timed out. Move near a window or open Google Maps directly.');
+        } else {
+          setLocError('Unable to determine GPS position right now.');
+        }
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
   }
 
-  const navUrl = buildGoogleMapsDirUrl(curLat, curLng, curHouse?.address);
+  const navUrl = buildGoogleMapsDirUrl(curLat, curLng, curHouse?.address, curHouse?.mapsUrl);
 
   return (
     <div className="space-y-2.5">
       <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden border border-[#E6DFD3] bg-[#E4EFEA]`}>
-        <div ref={containerRef} className="w-full h-full z-0" />
+        {leafletMissing ? (
+          <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center space-y-2">
+            <p className="text-sm font-bold text-[#0F3D2E]">
+              Interactive map tiles unavailable right now
+            </p>
+            <p className="text-xs text-[#4E5D56] max-w-sm">
+              {curHouse?.name ? `${curHouse.name}: ${curHouse.address}` : 'You can still navigate directly using Google Maps.'}
+            </p>
+            {navUrl && (
+              <a
+                href={navUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F3D2E] text-white text-xs font-bold"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                Open in Google Maps
+              </a>
+            )}
+          </div>
+        ) : (
+          <div ref={containerRef} className="w-full h-full z-0" />
+        )}
 
-        {pickMode && (
+        {tileErrorCount > 2 && !leafletMissing && (
+          <div className="absolute bottom-3 left-3 right-3 z-10 flex justify-center pointer-events-none">
+            <span className="px-3 py-1 rounded-full bg-amber-100/95 border border-amber-300 text-amber-900 text-[11px] font-bold shadow">
+              Map tiles failed to load (network/offline). Use &ldquo;Open Route&rdquo; for Google Maps navigation.
+            </span>
+          </div>
+        )}
+
+        {pickMode && !leafletMissing && (
           <div className="absolute top-3 left-3 right-3 z-10 pointer-events-none flex justify-center">
             <span className="px-3 py-1.5 rounded-full bg-[#0F3D2E]/90 text-white text-xs font-semibold shadow">
-              Tap anywhere on the map to place the house pin
+              Tap anywhere on the map to place the carol house pin
             </span>
           </div>
         )}
       </div>
+
+      {gpsAccuracy !== null && gpsAccuracy > 150 && (
+        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5">
+          Low GPS accuracy (±{gpsAccuracy}m). Wait outdoors briefly before sharing a pickup pin.
+        </p>
+      )}
 
       {showControls && (
         <div className="flex flex-wrap items-center justify-between gap-2">

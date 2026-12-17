@@ -25,11 +25,13 @@ const STATUS_OPTIONS = ['AT HOUSE', 'MOVING', 'BREAK', 'COMPLETED FOR TODAY'];
 export function CoordinatorDashboardPage({
   snapshot,
   user,
+  connectionState = 'connected',
   onSnapshotUpdate,
   onViewLocation,
   onNavigate,
   onLogout
 }) {
+  const isOffline = connectionState === 'offline';
   const [updateOpen, setUpdateOpen] = useState(false);
   const [announceOpen, setAnnounceOpen] = useState(false);
   const [activeSubView, setActiveSubView] = useState('controls'); // controls | schedule | pickups
@@ -319,6 +321,12 @@ export function CoordinatorDashboardPage({
         }
       />
 
+      {isOffline && (
+        <div className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-900">
+          Offline: Live update actions are disabled to prevent conflicting state changes. Reconnect to continue.
+        </div>
+      )}
+
       {feedback && (
         <div className="px-4 py-3 rounded-2xl bg-[#E4EFEA] border border-[#C1DDD0] text-sm font-bold text-[#0F3D2E]">
           {feedback}
@@ -340,18 +348,18 @@ export function CoordinatorDashboardPage({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || isOffline}
             onClick={openUpdateModal}
-            className="py-3.5 px-4 rounded-2xl bg-[#C9962D] hover:bg-[#D8A437] text-[#1A1102] font-extrabold text-xs sm:text-sm cursor-pointer"
+            className="py-3.5 px-4 rounded-2xl bg-[#C9962D] hover:bg-[#D8A437] text-[#1A1102] font-extrabold text-xs sm:text-sm cursor-pointer disabled:opacity-50"
           >
             UPDATE CURRENT HOUSE
           </button>
 
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || isOffline}
             onClick={handleMarkCompleted}
-            className="py-3.5 px-4 rounded-2xl bg-white hover:bg-[#FAF7F2] text-[#0F3D2E] font-extrabold text-xs sm:text-sm cursor-pointer inline-flex items-center justify-center gap-1.5"
+            className="py-3.5 px-4 rounded-2xl bg-white hover:bg-[#FAF7F2] text-[#0F3D2E] font-extrabold text-xs sm:text-sm cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <CheckCircle2 className="w-4 h-4" />
             MARK COMPLETED
@@ -359,9 +367,9 @@ export function CoordinatorDashboardPage({
 
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || isOffline}
             onClick={handleMoveNext}
-            className="py-3.5 px-4 rounded-2xl bg-[#B8322E] hover:bg-[#9E2824] text-white font-extrabold text-xs sm:text-sm cursor-pointer inline-flex items-center justify-center gap-1.5"
+            className="py-3.5 px-4 rounded-2xl bg-[#B8322E] hover:bg-[#9E2824] text-white font-extrabold text-xs sm:text-sm cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <span>MOVE TO NEXT HOUSE</span>
             <ArrowRight className="w-4 h-4" />
@@ -380,27 +388,54 @@ export function CoordinatorDashboardPage({
             <span className="text-xs text-[#D6E7DF]">
               Event Status: <strong className="text-[#F2D18A]">{activeEvent.status}</strong>
             </span>
-            {isPaused ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleResumeEvent}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-400 text-[#0B2E22] text-xs font-extrabold cursor-pointer"
-              >
-                <PlayCircle className="w-3.5 h-3.5" />
-                Resume Carols
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={busy || activeEvent.status === 'CANCELLED'}
-                onClick={() => setPauseModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
-              >
-                <PauseCircle className="w-3.5 h-3.5" />
-                Pause Event
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {activeEvent.status === 'UPCOMING' && (
+                <button
+                  type="button"
+                  disabled={busy || isOffline}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const res = await apiFetch(`/api/events/${activeEvent.id}/start`, {
+                        method: 'POST',
+                        body: JSON.stringify({})
+                      });
+                      onSnapshotUpdate?.(res.snapshot);
+                      setFeedback('Carol event started!');
+                    } catch (err) {
+                      setFeedback(err.message);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-400 text-[#0B2E22] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                >
+                  <PlayCircle className="w-3.5 h-3.5" />
+                  Start Carols
+                </button>
+              )}
+              {isPaused ? (
+                <button
+                  type="button"
+                  disabled={busy || isOffline}
+                  onClick={handleResumeEvent}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-400 text-[#0B2E22] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                >
+                  <PlayCircle className="w-3.5 h-3.5" />
+                  Resume Carols
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy || isOffline || activeEvent.status === 'CANCELLED'}
+                  onClick={() => setPauseModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  <PauseCircle className="w-3.5 h-3.5" />
+                  Pause Event
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

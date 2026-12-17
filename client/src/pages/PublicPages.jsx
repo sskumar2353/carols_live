@@ -139,11 +139,13 @@ export function UpcomingHousesPage({ snapshot, onViewLocation }) {
 export function CommunityPage({
   snapshot,
   user,
+  connectionState = 'connected',
   onOpenPostModal,
   onNeedPickup,
   onViewLocation,
   onSnapshotUpdate
 }) {
+  const isOffline = connectionState === 'offline';
   return (
     <div className="space-y-5">
       <SectionHeader
@@ -153,16 +155,18 @@ export function CommunityPage({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={isOffline}
               onClick={onNeedPickup}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#B8322E] text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#B8322E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
             >
               <Car className="w-3.5 h-3.5" />
               Need Pickup
             </button>
             <button
               type="button"
+              disabled={isOffline}
               onClick={onOpenPostModal}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0F3D2E] text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0F3D2E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
             >
               <MessageSquarePlus className="w-3.5 h-3.5" />
               New Post
@@ -181,7 +185,15 @@ export function CommunityPage({
   );
 }
 
-export function PickupsPage({ snapshot, user, onNeedPickup, onViewLocation, onSnapshotUpdate }) {
+export function PickupsPage({
+  snapshot,
+  user,
+  connectionState = 'connected',
+  onNeedPickup,
+  onViewLocation,
+  onSnapshotUpdate
+}) {
+  const isOffline = connectionState === 'offline';
   return (
     <div className="space-y-4">
       <SectionHeader
@@ -190,8 +202,9 @@ export function PickupsPage({ snapshot, user, onNeedPickup, onViewLocation, onSn
         action={
           <button
             type="button"
+            disabled={isOffline}
             onClick={onNeedPickup}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#B8322E] text-white text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#B8322E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
           >
             <Car className="w-3.5 h-3.5" />
             Need a Pickup?
@@ -209,9 +222,18 @@ export function PickupsPage({ snapshot, user, onNeedPickup, onViewLocation, onSn
   );
 }
 
-export function AnnouncementsPage({ snapshot, user, onSnapshotUpdate }) {
+export function AnnouncementsPage({
+  snapshot,
+  user,
+  connectionState = 'connected',
+  onSnapshotUpdate
+}) {
   const isStaff = user && (user.role === 'coordinator' || user.role === 'admin');
+  const isOffline = connectionState === 'offline';
+  const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
+  const [priority, setPriority] = useState('IMPORTANT');
+  const [status, setStatus] = useState('PUBLISHED');
   const [isPinned, setIsPinned] = useState(true);
   const [error, setError] = useState('');
 
@@ -221,8 +243,9 @@ export function AnnouncementsPage({ snapshot, user, onSnapshotUpdate }) {
     try {
       const res = await apiFetch('/api/announcements', {
         method: 'POST',
-        body: JSON.stringify({ message, is_pinned: isPinned })
+        body: JSON.stringify({ title, message, priority, status, is_pinned: isPinned })
       });
+      setTitle('');
       setMessage('');
       onSnapshotUpdate?.(res.snapshot);
     } catch (err) {
@@ -230,18 +253,31 @@ export function AnnouncementsPage({ snapshot, user, onSnapshotUpdate }) {
     }
   }
 
-  async function togglePin(ann) {
-    const res = await apiFetch(`/api/announcements/${ann.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ is_pinned: !ann.is_pinned })
-    });
-    onSnapshotUpdate?.(res.snapshot);
+  async function updateAnn(ann, patch) {
+    try {
+      const res = await apiFetch(`/api/announcements/${ann.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch)
+      });
+      onSnapshotUpdate?.(res.snapshot);
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   async function deleteAnn(id) {
-    const res = await apiFetch(`/api/announcements/${id}`, { method: 'DELETE' });
-    onSnapshotUpdate?.(res.snapshot);
+    try {
+      const res = await apiFetch(`/api/announcements/${id}`, { method: 'DELETE' });
+      onSnapshotUpdate?.(res.snapshot);
+    } catch (err) {
+      setError(err.message);
+    }
   }
+
+  const displayedAnnouncements =
+    isStaff && snapshot?.manageAnnouncements
+      ? snapshot.manageAnnouncements
+      : snapshot?.announcements || [];
 
   return (
     <div className="space-y-5">
@@ -253,8 +289,15 @@ export function AnnouncementsPage({ snapshot, user, onSnapshotUpdate }) {
       {isStaff && (
         <form onSubmit={postAnnouncement} className="card-warm p-5 space-y-3">
           <label className="block text-xs font-bold uppercase tracking-wider text-[#0F3D2E]">
-            Post Official Announcement
+            Create Announcement
           </label>
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Title (Optional, e.g. Route Timing Update)"
+            className="w-full px-3.5 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm"
+          />
           <textarea
             rows={2}
             value={message}
@@ -263,6 +306,25 @@ export function AnnouncementsPage({ snapshot, user, onSnapshotUpdate }) {
             className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm focus:outline-none focus:border-[#0F3D2E]"
             required
           />
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              value={priority}
+              onChange={(e) => setPriority(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-xs font-bold"
+            >
+              <option value="NORMAL">Priority: NORMAL</option>
+              <option value="IMPORTANT">Priority: IMPORTANT</option>
+              <option value="URGENT">Priority: URGENT</option>
+            </select>
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-xs font-bold"
+            >
+              <option value="PUBLISHED">Publish Now</option>
+              <option value="DRAFT">Save as Draft</option>
+            </select>
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#18211D] cursor-pointer">
               <input
@@ -275,9 +337,10 @@ export function AnnouncementsPage({ snapshot, user, onSnapshotUpdate }) {
             </label>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-[#0F3D2E] text-white text-xs font-bold cursor-pointer"
+              disabled={isOffline}
+              className="px-4 py-2 rounded-xl bg-[#0F3D2E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
             >
-              Publish Announcement
+              {status === 'DRAFT' ? 'Save Draft' : 'Publish Announcement'}
             </button>
           </div>
           {error && <p className="text-xs text-[#B8322E]">{error}</p>}
@@ -285,7 +348,7 @@ export function AnnouncementsPage({ snapshot, user, onSnapshotUpdate }) {
       )}
 
       <div className="space-y-3">
-        {(snapshot?.announcements || []).map((ann) => (
+        {displayedAnnouncements.map((ann) => (
           <div
             key={ann.id}
             className={`p-4 rounded-2xl border ${
@@ -298,18 +361,44 @@ export function AnnouncementsPage({ snapshot, user, onSnapshotUpdate }) {
               <div className="flex items-center gap-2 flex-wrap">
                 <Bell className="w-4 h-4 text-[#C9962D]" />
                 <span className="font-bold text-xs uppercase tracking-wider text-[#9A6F14]">
-                  {ann.is_pinned ? 'Pinned Announcement' : 'Announcement'}
+                  {ann.is_pinned ? 'Pinned Announcement' : 'Announcement'} &bull; {ann.priority}
                 </span>
+                {ann.status && ann.status !== 'PUBLISHED' && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-stone-200 text-stone-700">
+                    {ann.status}
+                  </span>
+                )}
                 <span className="text-xs text-[#4E5D56]">
                   &bull; {ann.createdByName} &bull; {formatTimeAgo(ann.created_at)}
                 </span>
               </div>
 
               {isStaff && (
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 flex-wrap">
+                  {ann.status === 'DRAFT' && (
+                    <button
+                      type="button"
+                      disabled={isOffline}
+                      onClick={() => updateAnn(ann, { status: 'PUBLISHED' })}
+                      className="px-2 py-1 rounded-lg bg-[#0F3D2E] text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Publish
+                    </button>
+                  )}
+                  {ann.status === 'PUBLISHED' && (
+                    <button
+                      type="button"
+                      disabled={isOffline}
+                      onClick={() => updateAnn(ann, { status: 'ARCHIVED' })}
+                      className="px-2 py-1 rounded-lg border border-[#E6DFD3] bg-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      Archive
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => togglePin(ann)}
+                    disabled={isOffline}
+                    onClick={() => updateAnn(ann, { is_pinned: !ann.is_pinned })}
                     className="p-1.5 rounded-lg bg-white/80 border border-[#E6DFD3] text-[#0F3D2E] cursor-pointer"
                     title={ann.is_pinned ? 'Unpin' : 'Pin'}
                   >
@@ -317,6 +406,7 @@ export function AnnouncementsPage({ snapshot, user, onSnapshotUpdate }) {
                   </button>
                   <button
                     type="button"
+                    disabled={isOffline}
                     onClick={() => deleteAnn(ann.id)}
                     className="p-1.5 rounded-lg bg-white/80 border border-[#E6DFD3] text-[#B8322E] cursor-pointer"
                     title="Delete"
@@ -326,7 +416,8 @@ export function AnnouncementsPage({ snapshot, user, onSnapshotUpdate }) {
                 </div>
               )}
             </div>
-            <p className="text-sm text-[#18211D] mt-2 font-medium">{ann.message}</p>
+            {ann.title && <p className="text-sm font-bold text-[#18211D] mt-1.5">{ann.title}</p>}
+            <p className="text-sm text-[#18211D] mt-1 font-medium">{ann.message}</p>
           </div>
         ))}
       </div>

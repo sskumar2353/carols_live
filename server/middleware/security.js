@@ -1,6 +1,6 @@
 const helmet = require('helmet');
 const cors = require('cors');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const { AppError } = require('../utils/errors');
 
 function createRateLimiter({ windowMs, max, code, message }) {

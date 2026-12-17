@@ -1,5 +1,4 @@
 const TOKEN_KEY = 'carols_auth_token';
-const REFRESH_KEY = 'carols_refresh_token';
 const LAST_SNAPSHOT_KEY = 'carols_last_snapshot';
 
 let refreshPromise = null;
@@ -8,23 +7,13 @@ export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
 }
 
-export function getStoredRefreshToken() {
-  return localStorage.getItem(REFRESH_KEY) || '';
-}
-
-export function setStoredToken(token, refreshToken = undefined) {
+export function setStoredToken(token) {
   if (token) localStorage.setItem(TOKEN_KEY, token);
   else localStorage.removeItem(TOKEN_KEY);
-
-  if (refreshToken !== undefined) {
-    if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
-    else localStorage.removeItem(REFRESH_KEY);
-  }
 }
 
 export function clearStoredAuth() {
   localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(REFRESH_KEY);
 }
 
 export function getCachedSnapshot() {
@@ -41,7 +30,7 @@ export function cacheSnapshot(snapshot) {
   try {
     localStorage.setItem(LAST_SNAPSHOT_KEY, JSON.stringify(snapshot));
   } catch {
-    // Ignore quota errors
+    // Ignore storage quota errors
   }
 }
 
@@ -53,16 +42,17 @@ export function makeIdempotencyKey() {
 }
 
 async function tryRefreshTokens() {
-  const refreshToken = getStoredRefreshToken();
-  if (!refreshToken) return false;
   if (refreshPromise) return refreshPromise;
 
   refreshPromise = (async () => {
     try {
       const res = await fetch('/api/auth/refresh', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken })
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'home-carols-web'
+        }
       });
       if (!res.ok) {
         clearStoredAuth();
@@ -70,7 +60,7 @@ async function tryRefreshTokens() {
       }
       const data = await res.json();
       if (data.token) {
-        setStoredToken(data.token, data.refreshToken || refreshToken);
+        setStoredToken(data.token);
         return true;
       }
       return false;
@@ -88,13 +78,18 @@ export async function apiFetch(path, options = {}, { allowRefreshRetry = true } 
   const token = getStoredToken();
   const headers = {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'home-carols-web',
     ...(options.headers || {})
   };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(path, {
+    ...options,
+    credentials: 'include',
+    headers
+  });
   const data = await res.json().catch(() => ({}));
 
   if (res.status === 401 && allowRefreshRetry && !path.startsWith('/api/auth/')) {
@@ -127,16 +122,28 @@ export function connectRealtime(onSnapshot, onStatusChange) {
   let closed = false;
   let retryTimer = null;
   let retryAttempt = 0;
+  let lastBroadcastVersion = '';
 
   const emitStatus = (state) => {
     onStatusChange?.(state);
   };
 
+  function handleIncomingSnapshot(snapshot) {
+    if (!snapshot) return;
+    // Duplicate broadcast protection when server timestamp + current house match identical payload
+    const versionKey = `${snapshot.serverTime || ''}:${snapshot.currentLocation?.updated_at || ''}:${snapshot.activeEvent?.status || ''}`;
+    if (versionKey && versionKey === lastBroadcastVersion && snapshot.serverTime) {
+      return;
+    }
+    lastBroadcastVersion = versionKey;
+    cacheSnapshot(snapshot);
+    onSnapshot?.(snapshot);
+  }
+
   async function syncLatestFromApi() {
     try {
       const snapshot = await apiFetch('/api/carols/state');
-      cacheSnapshot(snapshot);
-      onSnapshot?.(snapshot);
+      handleIncomingSnapshot(snapshot);
     } catch {
       // Non-fatal
     }
@@ -168,8 +175,7 @@ export function connectRealtime(onSnapshot, onStatusChange) {
       sse.addEventListener('state', (evt) => {
         try {
           const snapshot = JSON.parse(evt.data);
-          cacheSnapshot(snapshot);
-          onSnapshot?.(snapshot);
+          handleIncomingSnapshot(snapshot);
           retryAttempt = 0;
           emitStatus('connected');
         } catch {
@@ -209,8 +215,7 @@ export function connectRealtime(onSnapshot, onStatusChange) {
         try {
           const msg = JSON.parse(evt.data);
           if (msg.type === 'STATE_UPDATED' && msg.snapshot) {
-            cacheSnapshot(msg.snapshot);
-            onSnapshot?.(msg.snapshot);
+            handleIncomingSnapshot(msg.snapshot);
           }
         } catch {
           // Ignore malformed WS message

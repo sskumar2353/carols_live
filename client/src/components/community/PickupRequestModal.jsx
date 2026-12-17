@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { Car, CheckCircle2, LocateFixed, Lock, MapPin, Share2, Users } from 'lucide-react';
 import { Modal, StatusBadge, EmptyState } from '../ui/Primitives';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, makeIdempotencyKey } from '../../lib/api';
 import { formatTimeAgo, shareViaWhatsApp } from '../../lib/maps';
 
-export function PickupRequestModal({ open, onClose, user, onOpenAuth, onSuccess }) {
+export function PickupRequestModal({ open, onClose, user, connectionState = 'connected', onOpenAuth, onSuccess }) {
   const [message, setMessage] = useState('');
   const [peopleCount, setPeopleCount] = useState(1);
   const [coords, setCoords] = useState(null);
@@ -12,6 +12,7 @@ export function PickupRequestModal({ open, onClose, user, onOpenAuth, onSuccess 
   const [gpsStatus, setGpsStatus] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const isOffline = connectionState === 'offline';
 
   function handleShareLocation() {
     setError('');
@@ -41,6 +42,7 @@ export function PickupRequestModal({ open, onClose, user, onOpenAuth, onSuccess 
     try {
       const res = await apiFetch('/api/pickups', {
         method: 'POST',
+        headers: { 'X-Idempotency-Key': makeIdempotencyKey() },
         body: JSON.stringify({
           message,
           people_count: Number(peopleCount) || 1,
@@ -142,10 +144,15 @@ export function PickupRequestModal({ open, onClose, user, onOpenAuth, onSuccess 
           </label>
 
           {error && <p className="text-xs text-[#B8322E] font-semibold">{error}</p>}
+          {isOffline && (
+            <p className="text-xs text-amber-800 font-semibold">
+              Offline mode: pickup submissions are disabled until reconnected.
+            </p>
+          )}
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || isOffline}
             className="w-full py-3.5 rounded-xl bg-[#B8322E] hover:bg-[#9E2824] text-white font-bold text-sm cursor-pointer disabled:opacity-50"
           >
             {submitting ? 'Submitting...' : 'Submit Pickup Request'}
